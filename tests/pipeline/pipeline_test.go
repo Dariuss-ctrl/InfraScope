@@ -31,9 +31,12 @@ func TestRequestIsObservable(t *testing.T) {
 	traceID := s.createOrder(t)
 	t.Logf("created an order in trace %s", traceID)
 
-	eventually(t, "trace with an HTTP server span and a database span", func() error {
+	eventually(t, "one trace across demo-service and inventory, with a database span", func() error {
 		var trace struct {
 			Spans []struct {
+				SpanID       string            `json:"span_id"`
+				Service      string            `json:"service"`
+				Kind         string            `json:"kind"`
 				Name         string            `json:"name"`
 				ParentSpanID *string           `json:"parent_span_id"`
 				Attributes   map[string]string `json:"attributes"`
@@ -43,14 +46,26 @@ func TestRequestIsObservable(t *testing.T) {
 			return err
 		}
 		var root, db bool
+		calls := map[string]bool{} // demo-service client spans, by span ID
 		for _, span := range trace.Spans {
 			root = root || (span.Name == "POST /orders" && span.ParentSpanID == nil)
 			db = db || span.Attributes["db.system.name"] != ""
+			if span.Service == "demo-service" && span.Kind == "client" {
+				calls[span.SpanID] = true
+			}
 		}
 		if !root || !db {
 			return fmt.Errorf("want a root span %q and a database span; have %+v", "POST /orders", trace.Spans)
 		}
-		return nil
+		// The reservation is served by the second service, as a child of
+		// demo-service's outgoing call.
+		for _, span := range trace.Spans {
+			if span.Service == "inventory" && span.Name == "POST /reservations" &&
+				span.ParentSpanID != nil && calls[*span.ParentSpanID] {
+				return nil
+			}
+		}
+		return fmt.Errorf("want an inventory span %q under a demo-service client span; have %+v", "POST /reservations", trace.Spans)
 	})
 
 	eventually(t, "log records carrying the trace ID", func() error {

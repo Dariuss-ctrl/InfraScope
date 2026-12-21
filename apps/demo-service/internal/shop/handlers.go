@@ -27,9 +27,9 @@ type Repository interface {
 
 // NewHandler returns the shop's HTTP API (docs/SPEC.md, section 9). Every
 // request except health checks writes an access log record in its trace
-// context.
-func NewHandler(repo Repository, logger *slog.Logger) http.Handler {
-	a := &api{repo: repo, logger: logger}
+// context. inventory may be nil, in which case orders reserve no stock.
+func NewHandler(repo Repository, inventory Inventory, logger *slog.Logger) http.Handler {
+	a := &api{repo: repo, inventory: inventory, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
 	mux.HandleFunc("GET /{$}", a.index)
@@ -65,8 +65,9 @@ func traceIDHeader(next http.Handler) http.Handler {
 }
 
 type api struct {
-	repo   Repository
-	logger *slog.Logger
+	repo      Repository
+	inventory Inventory
+	logger    *slog.Logger
 }
 
 func (a *api) healthz(w http.ResponseWriter, _ *http.Request) {
@@ -168,6 +169,27 @@ func (a *api) createOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Stock first, so an order is only taken for goods that exist. A
+	// reservation whose order then fails to save is not given back: the
+	// demo trades that for a single, simple call to a second service.
+	if a.inventory != nil {
+		err := a.inventory.Reserve(r.Context(), req.ProductID, req.Quantity)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "product not found")
+			return
+		case errors.Is(err, ErrOutOfStock):
+			writeError(w, http.StatusConflict, "not enough stock")
+			return
+		case errors.Is(err, ErrInventoryUnavailable):
+			a.dependencyError(w, r, err)
+			return
+		case err != nil:
+			a.serverError(w, r, err)
+			return
+		}
+	}
+
 	order, err := a.repo.CreateOrder(r.Context(), req.CustomerEmail, req.ProductID, req.Quantity)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -208,6 +230,18 @@ func (a *api) serverError(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Any("error", err),
 	)
 	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+// dependencyError is serverError for a dependency that failed (scenario S3):
+// 503, so the caller knows to retry, with the error on the span and in the
+// log.
+func (a *api) dependencyError(w http.ResponseWriter, r *http.Request, err error) {
+	trace.SpanFromContext(r.Context()).RecordError(err)
+	a.logger.ErrorContext(r.Context(), "dependency failed",
+		slog.String("http.route", route(r)),
+		slog.Any("error", err),
+	)
+	writeError(w, http.StatusServiceUnavailable, "inventory unavailable, try again")
 }
 
 func (a *api) accessLog(next http.Handler) http.Handler {

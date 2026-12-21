@@ -70,7 +70,7 @@ func TestInjectedFaultLooksLikeARealFailure(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 
-	h := Instrument(NewHandler(WithFaults(&fakeRepo{}, 1, func() float64 { return 0 }), logger),
+	h := Instrument(NewHandler(WithFaults(&fakeRepo{}, 1, func() float64 { return 0 }), nil, logger),
 		otelhttp.WithTracerProvider(provider))
 
 	rec := do(h, http.MethodGet, "/products/7", "")

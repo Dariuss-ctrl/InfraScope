@@ -23,7 +23,7 @@ pass() { echo "ok:   $*"; }
 
 # Every service with a healthcheck must report healthy. The collector has
 # none (scratch image); its health is covered through the API below.
-expected=(postgres clickhouse prometheus api demo-service dashboard)
+expected=(postgres clickhouse prometheus api inventory demo-service dashboard)
 health=$("${COMPOSE[@]}" ps --format '{{.Service}} {{.Health}}')
 for service in "${expected[@]}"; do
   grep -qx "$service healthy" <<<"$health" || fail "$service is not healthy (docker compose ps: $(grep "^$service " <<<"$health" || echo 'not running'))"

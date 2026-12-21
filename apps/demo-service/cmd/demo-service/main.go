@@ -103,9 +103,17 @@ func run() error {
 		logger.Warn("fault injection on", "error_rate", cfg.FaultErrorRate, "service.version", version)
 	}
 
+	// Orders reserve stock in the inventory service, a second service on the
+	// request path, so an order's trace crosses a service boundary.
+	var inventory shop.Inventory
+	if cfg.InventoryURL != "" {
+		inventory = shop.NewInventoryClient(cfg.InventoryURL, cfg.InventoryTimeout)
+		logger.Info("orders reserve stock", "inventory", cfg.InventoryURL, "timeout", cfg.InventoryTimeout)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           shop.Instrument(shop.NewHandler(repo, logger)),
+		Handler:           shop.Instrument(shop.NewHandler(repo, inventory, logger)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

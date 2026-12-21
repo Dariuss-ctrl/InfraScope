@@ -45,7 +45,9 @@ Try it with `make demo-deploy V=v2 ERROR_RATE=0.2` ([tutorial, part 4](docs/tuto
 ```mermaid
 flowchart LR
   k6["k6 workload"] --> demo["demo-service<br/>Go + OTel SDK"]
+  demo -->|"HTTP + traceparent"| inv["inventory<br/>Go + OTel SDK"]
   demo -->|OTLP| col["OpenTelemetry Collector"]
+  inv -->|OTLP| col
   col -->|traces, logs| ch[("ClickHouse")]
   col -->|metrics| prom[("Prometheus")]
   api["Go query API"] --> ch
@@ -111,7 +113,7 @@ curl -b session.txt 'http://localhost:8080/api/v1/traces?service=demo-service&so
 - [x] **Phase 2:** query API (services, traces, logs, auth)
 - [x] **Phase 3:** investigation UI (overview, waterfall, logs, correlation)
 - [x] **Phase 4:** DeployRadar: each deployment's before/after health comparison, with evidence
-- [ ] **Phase 5:** alerting, failure scenarios, reliability hardening
+- [ ] **Phase 5:** alerting, failure scenarios, reliability hardening (started: the `inventory` service and the slow-dependency scenario S3)
 - [ ] **Phase 6:** benchmarked v1.0 release
 
 ## Results
@@ -132,6 +134,7 @@ apps/
   api/            Go query and configuration API (+ openapi.yaml)
   dashboard/      React + TypeScript UI, served by nginx
   demo-service/   instrumented Go shop: the system under observation
+  inventory/      stock service the shop calls for every order (S3)
 telemetry/        OpenTelemetry Collector and Prometheus configuration
 storage/          ClickHouse and PostgreSQL configuration and init
 deployments/      Docker Compose (stack + debug override)

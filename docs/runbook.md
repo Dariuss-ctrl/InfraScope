@@ -21,6 +21,7 @@ Operational procedures for a single-node InfraScope deployment. Run every comman
 | End-to-end telemetry test (needs a running stack) | `make test-pipeline` | see [tests/pipeline](../tests/pipeline/README.md) |
 | Browser journeys (needs a running stack) | `make test-e2e` | see [tests/e2e](../tests/e2e/README.md) |
 | Scenario S1: drop / restore the index | `make demo-reset` / `make demo-fix` | `$COMPOSE exec -T postgres psql -U postgres -d shop -c "DROP INDEX CONCURRENTLY IF EXISTS orders_customer_email_idx"` |
+| Scenario S3: slow down / restore `inventory` | `make demo-slow LATENCY=2s` / `make demo-slow-off` | `$COMPOSE exec -T inventory /usr/local/bin/inventory fault latency=2s` (`fault off` to restore) |
 | Scenario S4: deploy a demo release and report it to DeployRadar | `make demo-deploy V=v2 ERROR_RATE=0.2` | `bash scripts/deploy-demo.sh v2 0.2` |
 | Stop, keep data | `make down` | `$COMPOSE down` |
 | Stop and **delete all data** | `make reset` | `$COMPOSE down -v --remove-orphans` |
@@ -138,6 +139,16 @@ The error code names the dependency: `storage_unavailable` (ClickHouse), `metric
 ### The dashboard loads but `/api` returns 502
 
 The API is down or restarting. Check `make logs S=api` and `make ps`. nginx re-resolves the API's address through Docker DNS on every request, so it recovers on its own once the API is back. No nginx restart is needed.
+
+### Orders answer 503 "inventory unavailable, try again"
+
+`demo-service` waited `DEMO_INVENTORY_TIMEOUT` (500 ms) for `inventory` and gave up; its log has `dependency failed` at ERROR with the wait.
+
+1. Is scenario S3 still on? Open one of the failing traces: an `inventory` span with `inventory.injected_latency_ms` means it is. `make demo-slow-off` ends it.
+2. `make ps`: is `inventory` healthy? `make logs S=inventory` shows why not. A restart also resets its stock and its fault switch.
+3. If `inventory` is merely slow under heavy load, raise `DEMO_INVENTORY_TIMEOUT` in `.env` and run `make up`.
+
+Orders answering 409 "not enough stock" mean a product ran out: stock lives in memory (`INVENTORY_INITIAL_STOCK` per product, default 1,000,000), so `$COMPOSE restart inventory` refills it.
 
 ### GitHub shows failed webhook deliveries
 

@@ -105,7 +105,7 @@ func TestRoutes(t *testing.T) {
 		{"unknown route", "GET", "/carts", "", http.StatusNotFound},
 		{"wrong method", "DELETE", "/orders/1", "", http.StatusMethodNotAllowed},
 	}
-	h := NewHandler(&fakeRepo{}, discardLogger())
+	h := NewHandler(&fakeRepo{}, nil, discardLogger())
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if rec := do(h, tt.method, tt.target, tt.body); rec.Code != tt.want {
@@ -117,7 +117,7 @@ func TestRoutes(t *testing.T) {
 
 func TestPaginationDefaults(t *testing.T) {
 	repo := &fakeRepo{}
-	do(NewHandler(repo, discardLogger()), "GET", "/products", "")
+	do(NewHandler(repo, nil, discardLogger()), "GET", "/products", "")
 	if repo.lastLimit != 20 {
 		t.Errorf("default limit = %d, want 20", repo.lastLimit)
 	}
@@ -126,7 +126,7 @@ func TestPaginationDefaults(t *testing.T) {
 func TestStorageFailureIsLoggedNotLeaked(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	h := NewHandler(&fakeRepo{err: errors.New("connection reset by peer")}, logger)
+	h := NewHandler(&fakeRepo{err: errors.New("connection reset by peer")}, nil, logger)
 
 	rec := do(h, "GET", "/orders/1", "")
 	if rec.Code != http.StatusInternalServerError {
@@ -146,7 +146,7 @@ func TestStorageFailureIsLoggedNotLeaked(t *testing.T) {
 func TestInstrumentNamesSpansAfterRoutesAndReturnsTraceID(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	h := Instrument(NewHandler(&fakeRepo{}, discardLogger()), otelhttp.WithTracerProvider(tp))
+	h := Instrument(NewHandler(&fakeRepo{}, nil, discardLogger()), otelhttp.WithTracerProvider(tp))
 
 	rec := do(h, "GET", "/orders/1", "")
 	spans := exporter.GetSpans()
