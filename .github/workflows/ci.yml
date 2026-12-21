@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [apps/api, apps/demo-service, tests/pipeline]
+        module: [apps/api, apps/demo-service, apps/inventory, tests/pipeline]
     defaults:
       run:
         working-directory: ${{ matrix.module }}

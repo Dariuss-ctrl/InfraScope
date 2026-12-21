@@ -4,7 +4,7 @@
 
 COMPOSE       := docker compose --env-file .env -f deployments/docker-compose.yml
 COMPOSE_DEBUG := $(COMPOSE) -f deployments/docker-compose.debug.yml
-GO_MODULES    := apps/api apps/demo-service tests/pipeline
+GO_MODULES    := apps/api apps/demo-service apps/inventory tests/pipeline
 DASHBOARD     := apps/dashboard
 SHOP_PSQL     := $(COMPOSE) exec -T postgres psql -U postgres -d shop -v ON_ERROR_STOP=1 -c
 # Go tooling runs in pinned containers, so no local install is needed.
@@ -15,7 +15,7 @@ DURATION ?= 2m
 S        ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help up up-debug down reset ps logs smoke load demo-fix demo-reset config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
+.PHONY: help up up-debug down reset ps logs smoke load demo-fix demo-reset demo-slow demo-slow-off demo-deploy config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
@@ -54,6 +54,12 @@ demo-fix: ## Scenario S1: add the missing index on orders.customer_email
 
 demo-reset: ## Scenario S1: drop the index again (the "bad deploy")
 	$(SHOP_PSQL) "DROP INDEX CONCURRENTLY IF EXISTS orders_customer_email_idx"
+
+demo-slow: ## Scenario S3: inventory answers LATENCY=2s late, past the order timeout (500ms)
+	$(COMPOSE) exec -T inventory /usr/local/bin/inventory fault latency=$(or $(LATENCY),2s)
+
+demo-slow-off: ## Scenario S3: inventory answers at full speed again
+	$(COMPOSE) exec -T inventory /usr/local/bin/inventory fault off
 
 demo-deploy: .env ## DeployRadar: deploy demo-service V=<version> [ERROR_RATE=0-1] and report it by webhook
 	@test -n "$(V)" || { echo "usage: make demo-deploy V=v2 ERROR_RATE=0.2"; exit 2; }

@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.5 · Phase 4 (DeployRadar) |
-| **Last updated** | 2026-11-15 |
+| **Status** | Draft v0.6 · Phase 5 (failure scenarios, alerting & reliability) |
+| **Last updated** | 2026-11-16 |
 | **Related** | [Architecture](architecture.md) · [Decision records](decisions/README.md) · [Runbook](runbook.md) · [Demo walkthrough](demo-script.md) · [Benchmark method](benchmarks/README.md) · [API contract](../apps/api/openapi.yaml) |
 
 ---
@@ -324,15 +324,17 @@ Three details make the signals link up:
 |---|---|
 | `GET /products`, `GET /products/{id}` | the common, fast reads |
 | `GET /orders?customer_email=` | customer order history, which is the S1 query |
-| `POST /orders` | the write path. It calls `inventory` from Phase 5. |
+| `POST /orders` | the write path. It reserves stock in `inventory` first, and answers 503 when `inventory` does not answer within `DEMO_INVENTORY_TIMEOUT` (500 ms). |
 | `GET /orders/{id}` | point lookup |
-| `POST /admin/faults` *(Phase 5)* | toggles the runtime faults for S2 and S3 |
+| `POST /admin/faults` *(Phase 5)* | toggles the runtime error burst for S2 |
+
+`inventory` is the second service on the order path, so an order's trace crosses a service boundary. It keeps stock in memory (`INVENTORY_PRODUCTS` products, matching the seed, reset on restart) and answers `POST /reservations` with 201, 404 for an unknown product or 409 for not enough stock. Its own fault switch, `POST /admin/faults {"latency": "2s"}`, delays every reservation. Its port is not published, so the switch is reached from inside the container (`make demo-slow`).
 
 | ID | Scenario | Mechanism | What the investigation should reveal | Phase |
 |---|---|---|---|---|
 | **S1** | **Missing index** | `orders.customer_email` ships without an index, so the history query does a sequential scan over about 1M rows. The fix, `make demo-fix`, adds the index with `CREATE INDEX CONCURRENTLY`, which is safe under load. `make demo-reset` drops it again. | p95 rises for the `/orders` route → slow traces are dominated by one `SELECT` span → that span's `db.query.text` shows the predicate → after the fix, the same workload is re-measured. | 1 |
 | **S2** | **Error burst** | `POST /admin/faults {"error_rate": 0.2}` makes 20% of `POST /orders` fail with a logged ERROR that includes the exception. | The error-rate alert fires → error traces → the exception event and the matching ERROR log share a trace ID. | 5 |
-| **S3** | **Slow dependency** | A second service, `inventory`, gets injected latency beyond `demo-service`'s client timeout. | The trace crosses two services through W3C `traceparent` propagation, and the timeout appears as an error span on the client side. | 5 |
+| **S3** | **Slow dependency** | `make demo-slow` makes `inventory` wait 2 s (`LATENCY=` to change it) before each reservation, beyond `demo-service`'s 500 ms client timeout, so orders answer 503. `make demo-slow-off` turns it off. A reservation whose caller gave up takes no stock. | Failing `POST /orders` traces → the trace crosses two services through W3C `traceparent` propagation: the error is on `demo-service`'s client span, while `inventory`'s span is still waiting and carries `inventory.injected_latency_ms` → the ERROR log `dependency failed` says how long the order waited. | 5 |
 | **S4** | **Bad release** | `make demo-deploy V=v2 ERROR_RATE=0.2` recreates `demo-service` with `DEMO_FAULT_ERROR_RATE=0.2`, so 20% of its storage calls fail, and reports the deployment by signed webhook. `make demo-deploy V=v3` is the healthy fix. | DeployRadar marks v2 a `regression` with the before/after counts and their PromQL → the failing traces of the after window → each one's exception event and ERROR log. | 4 |
 
 The load generator is `tests/load/workload.js` (k6). The request mix and arrival rate are defined in the [benchmark method](benchmarks/README.md#reference-workload).
@@ -343,7 +345,7 @@ The load generator is `tests/load/workload.js` (k6). The request mix and arrival
 
 | Threat | Mitigation |
 |---|---|
-| Exposed infrastructure ports | Only the dashboard, the demo service and OTLP are published, and they bind to `127.0.0.1` by default (`INFRASCOPE_BIND`). PostgreSQL, ClickHouse, Prometheus and the API stay on the internal Compose network. A debug override exposes them to localhost only, on demand. |
+| Exposed infrastructure ports | Only the dashboard, the demo service and OTLP are published, and they bind to `127.0.0.1` by default (`INFRASCOPE_BIND`). PostgreSQL, ClickHouse, Prometheus, the API and `inventory` stay on the internal Compose network; `inventory`'s fault switch has no authentication, which is acceptable only because it is not published. A debug override exposes them to localhost only, on demand. |
 | Credential leakage | Secrets live only in `.env` (git-ignored; `.env.example` holds placeholders) and in server-side environment variables. Collector config reads credentials through `${env:…}`. The browser receives a session cookie and never a database credential. |
 | Injection through search filters | Every ClickHouse and PostgreSQL query uses bound parameters. Sort fields and filter operators are taken from allow-lists, never from interpolated user strings. PromQL label values are escaped by a single helper that has unit tests. |
 | **Untrusted telemetry content** (XSS, misleading output) | Span attributes and log bodies are attacker-controllable input. React escapes rendered text, and the UI never renders telemetry as HTML (`dangerouslySetInnerHTML` is banned by lint). Long values are truncated in tables. nginx sends a restrictive Content-Security-Policy. |

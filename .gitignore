@@ -13,7 +13,7 @@ coverage/
 *.test
 *.out
 
-# Test and load-test artefacts
+# Test and load-test artifacts
 playwright-report/
 test-results/
 tests/load/results/

@@ -120,10 +120,39 @@ make demo-deploy V=v3
 
 The v3 comparison measures v2 as its before window, so it comes back **Improvement**.
 
+## Part 3: a slow dependency
+
+Scenario **S3, *slow dependency*** ([SPEC §9](SPEC.md#9-demo-service-and-fault-scenarios)): every order now reserves stock in a second service, `inventory`, and that service gets slow. About five minutes. Keep `make load` running.
+
+### 12. Slow down inventory
+
+```bash
+make demo-slow LATENCY=2s
+```
+
+`demo-service` waits 500 ms for a reservation, so every order now answers 503.
+
+**Show:** on *Services*, `demo-service`'s error rate rises to about one request in ten, the share of orders in the workload, and `inventory` appears beside it as a service of its own.
+
+### 13. Follow one failed order across both services
+
+Search traces for `demo-service`, `status=error`, and open a `POST /orders` trace. The waterfall holds three spans: the order, `demo-service`'s outgoing call marked as the error, and under it `inventory`'s `POST /reservations`, still waiting when the caller gave up, with `inventory.injected_latency_ms = 2000`. *Logs for this trace* shows the ERROR `dependency failed`, with `no answer within 500ms` in its error, from one service and `reservation abandoned by the caller` from the other.
+
+**Point out:** the two services never share anything but the `traceparent` header, and that is enough to put both halves of the failure on one page.
+
+### 14. Restore it
+
+```bash
+make demo-slow-off
+```
+
+Orders answer 201 again at once; nothing was reserved for the failed ones.
+
 ## Reset
 
 ```bash
 make demo-fix                 # leave the healthy state behind
+make demo-slow-off            # inventory at full speed
 make demo-deploy V=v3         # healthy demo-service (or: make up)
 make reset                    # or wipe everything
 ```

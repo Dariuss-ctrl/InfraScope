@@ -126,6 +126,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The second service on the order path: orders reserve stock here first, so
+  # one trace crosses two services. Not published; scenario S3 slows it down
+  # from inside the container (make demo-slow).
+  inventory:
+    build: ../apps/inventory
+    image: infrascope/inventory:dev
+    environment:
+      INVENTORY_HTTP_ADDR: ":8083"
+      INVENTORY_PRODUCTS: ${DEMO_SEED_PRODUCTS:-10000}
+      OTEL_SERVICE_NAME: inventory
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_METRIC_EXPORT_INTERVAL: "15000"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/inventory", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      otel-collector:
+        condition: service_started
+    restart: unless-stopped
+
   demo-service:
     build: ../apps/demo-service
     image: infrascope/demo-service:dev
@@ -140,6 +163,9 @@ services:
       # release's share of failing requests (0 = healthy).
       DEMO_SERVICE_VERSION: ${DEMO_SERVICE_VERSION:-}
       DEMO_FAULT_ERROR_RATE: ${DEMO_FAULT_ERROR_RATE:-0}
+      # How long an order waits for inventory before answering 503.
+      DEMO_INVENTORY_URL: http://inventory:8083
+      DEMO_INVENTORY_TIMEOUT: ${DEMO_INVENTORY_TIMEOUT:-500ms}
       OTEL_SERVICE_NAME: demo-service
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
@@ -156,6 +182,8 @@ services:
       start_period: 300s
     depends_on:
       postgres:
+        condition: service_healthy
+      inventory:
         condition: service_healthy
       otel-collector:
         condition: service_started

@@ -30,6 +30,13 @@ type Config struct {
 	// FaultErrorRate is the share of requests, 0 to 1, whose storage call
 	// fails on purpose: the "bad release" DeployRadar should catch.
 	FaultErrorRate float64
+
+	// InventoryURL is the inventory service's base URL. Orders reserve stock
+	// there first; empty means they do not.
+	InventoryURL string
+	// InventoryTimeout is how long an order waits for the inventory service
+	// before failing with 503 (scenario S3 exceeds it on purpose).
+	InventoryTimeout time.Duration
 }
 
 // Load reads the configuration from the process environment.
@@ -72,6 +79,13 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("DEMO_FAULT_ERROR_RATE: want a number from 0 to 1, got %q", raw)
 		}
 		cfg.FaultErrorRate = rate
+	}
+	cfg.InventoryURL = getenv("DEMO_INVENTORY_URL")
+	if cfg.InventoryTimeout, err = duration(getenv, "DEMO_INVENTORY_TIMEOUT", 500*time.Millisecond); err != nil {
+		return Config{}, err
+	}
+	if cfg.InventoryTimeout == 0 {
+		return Config{}, errors.New("DEMO_INVENTORY_TIMEOUT must be more than 0")
 	}
 	return cfg, nil
 }

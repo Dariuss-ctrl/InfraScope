@@ -15,6 +15,7 @@ This document describes how InfraScope is put together and why. Requirements are
 | Component | Technology (pinned) | Responsibility | Listens on | State |
 |---|---|---|---|---|
 | `demo-service` | Go 1.27, OpenTelemetry SDK | The system under observation: a toy shop API | `8082` | data in PostgreSQL `shop` |
+| `inventory` | Go 1.27, OpenTelemetry SDK | Stock reservations for `demo-service`'s orders: the second service in a trace, and S3's slow dependency | `8083` (internal only) | in memory, reset on restart |
 | `otel-collector` | otelcol-contrib 0.164.0 | Receive OTLP; limit memory; enrich; batch; export | `4317` gRPC, `4318` HTTP, `13133` health, `8888` own metrics | exporter queues (in memory; on disk from Phase 5) |
 | `clickhouse` | ClickHouse 26.8 (LTS) | Trace and log storage | `8123` HTTP, `9000` native, `9363` metrics | volume `clickhouse-data` |
 | `prometheus` | Prometheus 3.15 | Metric storage (OTLP push + scrapes) | `9090` | volume `prometheus-data` |
@@ -31,7 +32,7 @@ flowchart LR
 
   subgraph apps["Instrumented applications"]
     demo["demo-service<br/>Go + OTel SDK"]
-    inv["inventory<br/>Phase 5"]
+    inv["inventory<br/>Go + OTel SDK"]
   end
   demo -->|"HTTP + traceparent"| inv
   demo -->|SQL| pgshop[("PostgreSQL<br/>db: shop")]

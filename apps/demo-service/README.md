@@ -9,7 +9,7 @@ The toy shop that InfraScope observes: a Go HTTP API over its own `shop` Postgre
 | `GET /products?limit=&offset=` | page of products (limit 1–100, default 20) |
 | `GET /products/{id}` | one product |
 | `GET /orders?customer_email=&limit=` | a customer's recent orders. **This is the S1 query:** `orders.customer_email` ships without an index. |
-| `POST /orders` | `{"customer_email", "product_id", "quantity"}`, priced from the product table |
+| `POST /orders` | `{"customer_email", "product_id", "quantity"}`, priced from the product table. Reserves the stock in [`inventory`](../inventory/README.md) first: 409 when there is not enough, 503 when `inventory` does not answer in time (S3). |
 | `GET /orders/{id}` | one order |
 | `GET /healthz` | liveness; not traced or logged |
 
@@ -19,9 +19,9 @@ Every response carries `X-Trace-Id`, the ID of the request's trace.
 
 | Signal | Source | What to look for |
 |---|---|---|
-| Traces | `otelhttp` server spans named after the route (`GET /orders/{id}`); `otelpgx` child spans per statement with `db.query.text` and `db.system.name` | the slow `SELECT … WHERE customer_email = $1` under S1 |
+| Traces | `otelhttp` server spans named after the route (`GET /orders/{id}`); `otelpgx` child spans per statement with `db.query.text` and `db.system.name`; an `otelhttp` client span for the call to `inventory`, which carries the trace context on | the slow `SELECT … WHERE customer_email = $1` under S1; the client span that timed out under S3 |
 | Metrics | `http.server.request.duration` histogram labelled with `http.route`; Go runtime metrics; pgx pool and `db.client.operation.duration` metrics | p95 per route |
-| Logs | `slog` through the `otelslog` bridge (and JSON on stdout): an access-log record per request, `order created`, and `slow query` at WARN | every record carries the trace and span IDs of the code that wrote it |
+| Logs | `slog` through the `otelslog` bridge (and JSON on stdout): an access-log record per request, `order created`, `slow query` at WARN, and `dependency failed` at ERROR | every record carries the trace and span IDs of the code that wrote it |
 
 Exporters are configured with the standard OpenTelemetry variables. In Compose they send OTLP/HTTP to the collector. `OTEL_TRACES_EXPORTER=console` (or `none`) works for local experiments.
 
@@ -42,6 +42,10 @@ The full walkthrough is in [docs/demo-script.md](../../docs/demo-script.md).
 | `DEMO_DATABASE_URL` | — (required) | `postgres://shop:…@postgres:5432/shop` |
 | `DEMO_SLOW_QUERY_THRESHOLD` | `100ms` | statements at least this slow are logged at WARN |
 | `DEMO_SEED_PRODUCTS` / `_CUSTOMERS` / `_ORDERS` | `10000` / `100000` / `1000000` | deterministic first-start data |
+| `DEMO_SERVICE_VERSION` | built-in | the `service.version` to report (set by `make demo-deploy`) |
+| `DEMO_FAULT_ERROR_RATE` | `0` | share of storage calls, 0 to 1, that fail on purpose: the S4 bad release |
+| `DEMO_INVENTORY_URL` | — (none) | `inventory`'s base URL; empty means orders reserve no stock |
+| `DEMO_INVENTORY_TIMEOUT` | `500ms` | how long an order waits for `inventory` before answering 503 |
 | `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL`, … | set in Compose | standard OpenTelemetry SDK settings |
 
 On first start the service creates its schema and seeds the data inside one transaction before it starts listening. Expect a minute or so with the default sizes; the Compose healthcheck allows 300 s. Seeding is derived from row numbers rather than random values, so every environment gets identical data.
@@ -52,7 +56,7 @@ On first start the service creates its schema and seeds the data inside one tran
 cmd/demo-service/    wiring, graceful shutdown, healthcheck subcommand
 internal/config/     environment configuration
 internal/telemetry/  OpenTelemetry SDK setup (traces, metrics, logs, runtime)
-internal/shop/       schema, seed, store, slow-query tracer, HTTP API
+internal/shop/       schema, seed, store, slow-query tracer, HTTP API, inventory client
 ```
 
 ## Development
