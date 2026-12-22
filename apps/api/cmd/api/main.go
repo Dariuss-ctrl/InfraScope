@@ -24,6 +24,7 @@ import (
 	"github.com/exaring/otelpgx"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"infrascope/api/internal/alerting"
 	"infrascope/api/internal/auth"
 	"infrascope/api/internal/clickhouse"
 	"infrascope/api/internal/config"
@@ -160,6 +161,10 @@ func run() error {
 		Logger:     logger,
 	}
 	go engine.Run(ctx)
+	// Alert rules are evaluated every 30 s beside the server (ADR-0005).
+	// Unlike the comparison engine, this assumes a single API instance.
+	evaluator := &alerting.Evaluator{Store: db, Metrics: metricStore, Logger: logger}
+	go evaluator.Run(ctx)
 	handler := otelhttp.NewHandler(router, "infrascope-api",
 		otelhttp.WithFilter(func(r *http.Request) bool {
 			switch r.URL.Path {

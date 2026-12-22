@@ -1,5 +1,5 @@
 // Package postgres stores InfraScope's own state in PostgreSQL: users,
-// sessions and DeployRadar's deployments now, alert rules from Phase 5.
+// sessions, DeployRadar's deployments, and alert rules with their history.
 package postgres
 
 import (
