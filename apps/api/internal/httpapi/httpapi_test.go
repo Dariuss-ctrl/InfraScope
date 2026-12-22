@@ -111,6 +111,8 @@ type fixture struct {
 	telemetry   *fakeTelemetry
 	metrics     *fakeMetrics
 	deployments *fakeDeployments
+	alerts      *fakeAlerts
+	evaluator   *fakeEvaluator
 	limiter     *auth.Limiter
 	handler     http.Handler
 }
@@ -121,6 +123,8 @@ func newFixture() *fixture {
 		telemetry:   &fakeTelemetry{},
 		metrics:     &fakeMetrics{exists: true},
 		deployments: newFakeDeployments(),
+		alerts:      newFakeAlerts(),
+		evaluator:   &fakeEvaluator{},
 		limiter:     auth.NewLimiter(3, time.Minute),
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -131,6 +135,8 @@ func newFixture() *fixture {
 		Telemetry:   f.telemetry,
 		Metrics:     f.metrics,
 		Deployments: f.deployments,
+		Alerts:      f.alerts,
+		Evaluator:   f.evaluator,
 		Logger:      logger,
 		Settings:    Settings{MaxSearchRange: 24 * time.Hour, MaxMetricsRange: 7 * 24 * time.Hour, MaxSpans: 100},
 		Now:         func() time.Time { return now },
@@ -190,6 +196,10 @@ func TestEveryProtectedRouteNeedsASession(t *testing.T) {
 		{"GET", "/api/v1/deployments"},
 		{"GET", "/api/v1/deployments/1"},
 		{"GET", "/api/v1/alert-rules"},
+		{"POST", "/api/v1/alert-rules"},
+		{"GET", "/api/v1/alert-rules/1"},
+		{"PUT", "/api/v1/alert-rules/1"},
+		{"DELETE", "/api/v1/alert-rules/1"},
 		{"GET", "/api/v1/alerts"},
 		{"GET", "/api/v1/no-such-route"},
 	}

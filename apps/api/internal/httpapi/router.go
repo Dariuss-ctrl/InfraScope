@@ -60,6 +60,8 @@ type Deps struct {
 	Telemetry   TelemetryStore
 	Metrics     MetricStore
 	Deployments deployradar.Store // nil turns DeployRadar's routes off
+	Alerts      AlertStore        // nil turns the alerting routes off
+	Evaluator   AlertEvaluator    // when set, the status report says when rules were last evaluated
 	Logger      *slog.Logger
 	Settings    Settings
 	Now         func() time.Time // defaults to time.Now
@@ -72,6 +74,8 @@ type api struct {
 	telemetry   TelemetryStore
 	metrics     MetricStore
 	deployments deployradar.Store
+	alerts      AlertStore
+	evaluator   AlertEvaluator
 	logger      *slog.Logger
 	settings    Settings
 	now         func() time.Time
@@ -86,6 +90,8 @@ func NewRouter(d Deps) http.Handler {
 		telemetry:   d.Telemetry,
 		metrics:     d.Metrics,
 		deployments: d.Deployments,
+		alerts:      d.Alerts,
+		evaluator:   d.Evaluator,
 		logger:      d.Logger,
 		settings:    d.Settings,
 		now:         d.Now,
@@ -117,10 +123,14 @@ func NewRouter(d Deps) http.Handler {
 		mux.Handle("GET /api/v1/deployments", a.session(a.listDeployments))
 		mux.Handle("GET /api/v1/deployments/{deploymentId}", a.session(a.getDeployment))
 	}
-	// Alerting arrives in Phase 5.
-	mux.Handle("/api/v1/alert-rules", a.session(notImplemented))
-	mux.Handle("/api/v1/alert-rules/", a.session(notImplemented))
-	mux.Handle("/api/v1/alerts", a.session(notImplemented))
+	if a.alerts != nil {
+		mux.Handle("GET /api/v1/alert-rules", a.session(a.listAlertRules))
+		mux.Handle("POST /api/v1/alert-rules", a.session(a.createAlertRule))
+		mux.Handle("GET /api/v1/alert-rules/{ruleId}", a.session(a.getAlertRule))
+		mux.Handle("PUT /api/v1/alert-rules/{ruleId}", a.session(a.updateAlertRule))
+		mux.Handle("DELETE /api/v1/alert-rules/{ruleId}", a.session(a.deleteAlertRule))
+		mux.Handle("GET /api/v1/alerts", a.session(a.listAlerts))
+	}
 	// Unknown API routes also need a session, so they reveal nothing.
 	mux.Handle("/api/", a.session(notFound))
 	mux.HandleFunc("/", notFound)
@@ -144,15 +154,31 @@ func (a *api) readiness(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, report)
 }
 
+// statusReport is the health report plus, when alerting runs, when rules
+// were last evaluated: a stopped evaluator must not look like a quiet one
+// (ADR-0005). It is public, so it says when, never why.
+type statusReport struct {
+	health.Report
+	Alerting *alertingStatusJSON `json:"alerting,omitempty"`
+}
+
+type alertingStatusJSON struct {
+	LastEvaluationAt *string `json:"last_evaluation_at"`
+	IntervalSeconds  int     `json:"interval_seconds"`
+}
+
 // status always answers 200 so the dashboard can show which dependencies are
 // down instead of failing to load the status itself.
 func (a *api) status(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.health.Check(r.Context()))
-}
-
-func notImplemented(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotImplemented, "not_implemented",
-		"This endpoint is part of the API contract but has not been built yet. See docs/SPEC.md, section 12.")
+	out := statusReport{Report: a.health.Check(r.Context())}
+	if a.evaluator != nil {
+		s := a.evaluator.Status()
+		out.Alerting = &alertingStatusJSON{IntervalSeconds: int(s.Interval / time.Second)}
+		if s.LastEvaluation != nil {
+			out.Alerting.LastEvaluationAt = optional(timestamp(*s.LastEvaluation))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {

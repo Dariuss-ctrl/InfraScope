@@ -9,6 +9,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"infrascope/api/internal/alerting"
 	"infrascope/api/internal/backend"
 	"infrascope/api/internal/clickhouse"
 )
@@ -66,10 +67,21 @@ var unavailable = map[dependency]struct{ code, message string }{
 // fail turns err into the standard error response. Details of unexpected
 // errors are logged and attached to the request's span, never returned.
 func (a *api) fail(w http.ResponseWriter, r *http.Request, err error, dep dependency) {
-	var verr *validationError
+	var (
+		verr *validationError
+		rerr *alerting.ValidationError
+	)
 	switch {
 	case errors.As(err, &verr):
 		writeError(w, http.StatusBadRequest, "invalid_argument", "The request has invalid parameters.", verr.fields...)
+	case errors.As(err, &rerr):
+		// A store refused an alert rule; the API layer normally catches
+		// these first, with the same messages.
+		fields := make([]FieldError, len(rerr.Fields))
+		for i, f := range rerr.Fields {
+			fields[i] = FieldError{Field: f.Field, Message: f.Message}
+		}
+		writeError(w, http.StatusBadRequest, "invalid_argument", "The request has invalid parameters.", fields...)
 	case errors.Is(err, clickhouse.ErrInvalidCursor):
 		writeError(w, http.StatusBadRequest, "invalid_argument", "The request has invalid parameters.",
 			FieldError{Field: "cursor", Message: "is not a cursor returned by this search"})

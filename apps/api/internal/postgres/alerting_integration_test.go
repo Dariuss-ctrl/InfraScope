@@ -5,6 +5,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -289,5 +291,105 @@ func TestDeletingARuleDeletesItsHistoryAndOnlyEnabledRulesAreEvaluated(t *testin
 	if saved, err := db.SaveEvaluation(ctx, alerting.Evaluation{RuleID: on.ID, Version: on.Version,
 		Status: alerting.Status{State: alerting.StateOK}, EvaluatedAt: since}); err != nil || saved {
 		t.Errorf("SaveEvaluation of a deleted rule = %v, %v; want not saved", saved, err)
+	}
+}
+
+// Listings: active is each pending or firing rule's latest transition,
+// resolved is resolutions only, and pages follow (observed_at, id) even
+// when two events share a time.
+func TestAlertListings(t *testing.T) {
+	ctx := context.Background()
+	db := migrated(t)
+	base := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) // after every other test's events
+	newRule := func(name string) alerting.Rule {
+		r, err := db.CreateRule(ctx, alertRuleInput(name), base)
+		if err != nil {
+			t.Fatalf("CreateRule: %v", err)
+		}
+		return r
+	}
+	save := func(r alerting.Rule, state alerting.State, ev alerting.EventState, at time.Time) {
+		t.Helper()
+		since := base
+		st := alerting.Status{State: state, ActiveSince: &since}
+		if state == alerting.StateOK {
+			st.ActiveSince = nil
+		}
+		if _, err := db.SaveEvaluation(ctx, alerting.Evaluation{RuleID: r.ID, Version: r.Version, Status: st, EvaluatedAt: at,
+			Transition: &alerting.Transition{State: ev, Cause: alerting.CauseEvaluation, Value: value(0.2), Query: "q", At: at}}); err != nil {
+			t.Fatalf("SaveEvaluation: %v", err)
+		}
+	}
+	firing, pending, recovered := newRule("list: firing"), newRule("list: pending"), newRule("list: recovered")
+	save(firing, alerting.StatePending, alerting.EventPending, base.Add(1*time.Minute))
+	save(firing, alerting.StateFiring, alerting.EventFiring, base.Add(2*time.Minute))
+	save(recovered, alerting.StateFiring, alerting.EventFiring, base.Add(2*time.Minute)) // same time as firing's
+	save(recovered, alerting.StateOK, alerting.EventResolved, base.Add(3*time.Minute))
+	save(pending, alerting.StatePending, alerting.EventPending, base.Add(4*time.Minute))
+
+	list := func(f alerting.AlertFilter) []string {
+		t.Helper()
+		if f.Limit == 0 {
+			f.Limit = 100
+		}
+		if f.From.IsZero() {
+			f.From = base // ignore other tests' events
+		}
+		events, err := db.Alerts(ctx, f)
+		if err != nil {
+			t.Fatalf("Alerts(%+v): %v", f, err)
+		}
+		var out []string
+		for _, ev := range events {
+			out = append(out, strings.TrimPrefix(ev.RuleName, "list: ")+" "+string(ev.State))
+		}
+		return out
+	}
+	check := func(name string, got, want []string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+
+	check("active", list(alerting.AlertFilter{State: alerting.ListActive}),
+		[]string{"pending pending", "firing firing"})
+	check("resolved", list(alerting.AlertFilter{State: alerting.ListResolved}),
+		[]string{"recovered resolved"})
+	all := list(alerting.AlertFilter{State: alerting.ListAll})
+	if len(all) != 5 || all[0] != "pending pending" || all[4] != "firing pending" {
+		t.Errorf("all = %v, want the five transitions newest first", all)
+	}
+	check("all before minute 3", list(alerting.AlertFilter{State: alerting.ListAll, To: base.Add(3 * time.Minute)})[2:],
+		[]string{"firing pending"})
+
+	// Page through everything two at a time: no event lost or repeated,
+	// including the two that share minute 2.
+	var paged []string
+	f := alerting.AlertFilter{State: alerting.ListAll, From: base, Limit: 2}
+	for range 5 {
+		events, err := db.Alerts(ctx, f)
+		if err != nil {
+			t.Fatalf("Alerts: %v", err)
+		}
+		for _, ev := range events {
+			paged = append(paged, strings.TrimPrefix(ev.RuleName, "list: ")+" "+string(ev.State))
+		}
+		if len(events) < 2 {
+			break
+		}
+		last := events[len(events)-1]
+		f.After = &alerting.EventCursor{ObservedAt: last.At, ID: last.ID}
+	}
+	check("paged", paged, all)
+
+	// Deleting the firing rule takes it out of the active listing.
+	if err := db.DeleteRule(ctx, firing.ID); err != nil {
+		t.Fatalf("DeleteRule: %v", err)
+	}
+	check("active after delete", list(alerting.AlertFilter{State: alerting.ListActive}), []string{"pending pending"})
+
+	if _, err := db.Alerts(ctx, alerting.AlertFilter{State: "bogus", Limit: 1}); err == nil {
+		t.Error("Alerts accepted an unknown listing")
 	}
 }
