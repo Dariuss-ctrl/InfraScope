@@ -14,7 +14,8 @@ InfraScope's investigation UI: React 19, TypeScript 7 and Vite 8, linted with ox
 | `/status` | Every dependency and what breaks while it is down, and any missing ClickHouse table or index with its effect. | NFR-1 |
 | `/deployments` | Deployments reported by GitHub, newest first, with their state and the verdict of their before/after comparison. Pending comparisons refresh themselves. | FR-9 |
 | `/deployments/:deploymentId` | One deployment: the verdict and its reasons, the most affected route, the before/after table and the same counts per route, the PromQL behind every number, links to the failing traces and error logs of the after window, and the status history, including statuses that arrived too late to apply. | FR-9 |
-| `/alerts` | Says that alerting comes in Phase 5. | FR-6 |
+| `/alerts` | Active alerts, every rule with its condition in words and its state, and the history of state changes, newest first. Each alert links to the service overview half an hour either side of the change. Refreshes every 15 s, and warns when the evaluator has missed three runs. | FR-6 |
+| `/alerts/rules/new` · `/alerts/rules/:ruleId` | The rule form. Thresholds are entered in percent, milliseconds or requests per second, and a line under the form says when the rule will fire. Fields are checked before sending, and the API's field errors are shown on the fields they name. Editing says that saving resets the rule; deleting takes a second click. | FR-6 |
 
 Every page except `/login` needs a session. A banner under the header names whatever is down and what still works. The first visit to each page shows a short tip explaining it ([`tips.ts`](src/tips.ts)). It can be dismissed per page or skipped altogether, the header's **?** brings it back, and the choice is kept in the browser.
 

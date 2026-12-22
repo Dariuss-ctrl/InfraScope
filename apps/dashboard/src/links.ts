@@ -112,3 +112,10 @@ function wholeNumber(raw: string | null): number | undefined {
   const n = Number(raw)
   return Number.isSafeInteger(n) && n >= 0 ? n : undefined
 }
+
+export const alertsPath = '/alerts'
+export const newAlertRulePath = '/alerts/rules/new'
+
+export function alertRulePath(id: number | string): string {
+  return `/alerts/rules/${id}`
+}

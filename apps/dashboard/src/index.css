@@ -629,20 +629,6 @@ input[type='checkbox'] {
   justify-items: start;
 }
 
-.page__summary {
-  max-width: 44rem;
-  color: var(--text-2);
-  font-size: 1rem;
-}
-
-.page__planned {
-  padding: 1rem 1.25rem;
-  color: var(--muted);
-  background: var(--surface);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
-}
-
 .stack {
   display: grid;
   /* minmax(0, …): without it the column grows to its widest table, and the
@@ -1827,6 +1813,118 @@ input[type='checkbox'] {
   justify-content: center;
   padding-top: 1.25rem;
   border-top: 1px solid var(--border);
+}
+
+/* Alert rule form */
+
+.page--form {
+  max-width: 48rem;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1.125rem 1.5rem;
+}
+
+.form-grid__wide {
+  grid-column: 1 / -1;
+}
+
+/* Two short controls that read as one phrase: "above 5 %". */
+.form-grid__pair {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.field label {
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.field input,
+.field select {
+  width: 100%;
+}
+
+.field__hint,
+.field__error {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.field__hint {
+  color: var(--muted);
+}
+
+.field__error {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+.field [aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+.rule-form__footer {
+  display: grid;
+  gap: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.rule-form__preview {
+  margin: 0;
+  font-weight: 600;
+}
+
+.rule-form__footer .notice {
+  margin: 0;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.danger-zone {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  margin-top: 1.5rem;
+}
+
+.danger-zone p {
+  margin: 0;
+}
+
+.button--danger {
+  color: var(--on-accent);
+  background: var(--bad);
+  border-color: var(--bad);
+}
+
+.button--danger:hover:not(:disabled) {
+  background: var(--bad);
+  filter: brightness(0.9);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Narrow screens */

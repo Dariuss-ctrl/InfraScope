@@ -7,7 +7,16 @@ import { useSyncExternalStore } from 'react'
 // (a private window, blocked site data) tips simply show and stay dismissed
 // until the page is reloaded.
 
-export type TipKey = 'services' | 'traces' | 'trace' | 'logs' | 'deployments' | 'deployment' | 'status'
+export type TipKey =
+  | 'services'
+  | 'traces'
+  | 'trace'
+  | 'logs'
+  | 'deployments'
+  | 'deployment'
+  | 'alerts'
+  | 'alert-rule'
+  | 'status'
 
 type State = { off: boolean; dismissed: TipKey[] }
 
@@ -91,6 +100,8 @@ export function tipFor(pathname: string): TipKey | null {
       return second ? 'trace' : 'traces'
     case 'deployments':
       return second ? 'deployment' : 'deployments'
+    case 'alerts':
+      return second ? 'alert-rule' : 'alerts'
   }
   return null
 }
@@ -143,6 +154,21 @@ export const tips: Record<TipKey, Tip> = {
       'The verdict comes first: what changed, how sure it is, and the route that changed most.',
       'Every number can be checked: "How these numbers were measured" holds the Prometheus query behind it.',
       '"See failing traces" opens the failed requests from after the deployment.',
+    ],
+  },
+  alerts: {
+    title: 'Alerts',
+    points: [
+      "A rule watches one service's error rate, p95 latency or request rate, and is checked every 30 seconds.",
+      'When its condition holds, the rule is pending; once it has held for the rule\'s "for" time, it fires.',
+      'Each alert links to the service overview at the time it changed, where you can follow it into traces.',
+    ],
+  },
+  'alert-rule': {
+    title: 'Alert rule',
+    points: [
+      'Thresholds are in the units shown: percent for error rate, milliseconds for latency.',
+      'The line above the buttons says, in words, when the rule will fire.',
     ],
   },
   status: {
