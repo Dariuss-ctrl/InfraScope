@@ -66,10 +66,10 @@ Details: [docs/architecture.md](docs/architecture.md).
 
 New here? The **[tutorial](docs/tutorial.md)** takes you from a fresh clone to finding a slow query and catching a bad deployment, step by step, in about an hour.
 
-Requirements: Docker with Compose v2. `make` is optional.
+Requirements: Docker with Compose v2, and `openssl` (Git Bash on Windows has it). `make` is optional.
 
 ```bash
-cp .env.example .env     # then change the passwords in it
+make setup               # create .env with generated passwords
 make up                  # build, start, wait until healthy
 make smoke               # browser → nginx → API → every dependency
 ```
@@ -77,6 +77,7 @@ make smoke               # browser → nginx → API → every dependency
 Without `make`:
 
 ```bash
+bash scripts/setup.sh
 docker compose --env-file .env -f deployments/docker-compose.yml up -d --build --wait
 bash scripts/smoke.sh
 ```

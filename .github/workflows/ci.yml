@@ -100,6 +100,19 @@ jobs:
         run: |
           docker run --rm -v "$PWD/telemetry:/cfg:ro" --entrypoint promtool \
             prom/prometheus:v3.15.1 check config /cfg/prometheus.yaml
+      - name: Setup script (scripts/setup_test.sh)
+        env:
+          SETUP_TEST_REQUIRE_CONFIG_CHECK: "1"
+        run: bash scripts/setup_test.sh
+
+  setup-macos:
+    # macOS has bash 3.2 and BSD tools; the setup script must work there too.
+    # There is no Docker on this runner, so make config-check is skipped.
+    name: Setup script (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/setup_test.sh
 
   smoke:
     name: Stack smoke, pipeline and browser tests
