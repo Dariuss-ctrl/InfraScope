@@ -229,6 +229,37 @@ type Event struct {
 	Transition
 }
 
+// AlertList selects which events a listing returns.
+type AlertList string
+
+// The listings of alerts.
+const (
+	// ListActive: for each rule pending or firing now, the transition that
+	// put it there.
+	ListActive AlertList = "active"
+	// ListResolved: resolutions only.
+	ListResolved AlertList = "resolved"
+	// ListAll: every transition.
+	ListAll AlertList = "all"
+)
+
+// EventCursor is a position in a listing ordered newest first: the last
+// event of the previous page.
+type EventCursor struct {
+	ObservedAt time.Time
+	ID         int64
+}
+
+// AlertFilter selects events, newest first.
+type AlertFilter struct {
+	State AlertList
+	// From (inclusive) and To (exclusive) bound the observation time; zero
+	// means unbounded, so an alert firing for days stays listed.
+	From, To time.Time
+	After    *EventCursor // continue after this event
+	Limit    int
+}
+
 // Breached reports whether value meets the rule's condition. When there is
 // no value (no requests in the window), a request rate counts as zero:
 // a service that went silent has no traffic. An error rate or a latency

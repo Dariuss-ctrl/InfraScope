@@ -133,6 +133,10 @@ func run() error {
 		health.Dependency{Name: "otel-collector", Probe: health.HTTPProbe(probeClient, cfg.CollectorHealthURL+"/")},
 	)
 
+	// Alert rules are evaluated every 30 s beside the server (ADR-0005).
+	// Unlike the comparison engine, this assumes a single API instance.
+	evaluator := &alerting.Evaluator{Store: db, Metrics: metricStore, Logger: logger}
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Health:      checker,
 		Auth:        authService,
@@ -140,6 +144,8 @@ func run() error {
 		Telemetry:   telemetryStore,
 		Metrics:     metricStore,
 		Deployments: db,
+		Alerts:      db,
+		Evaluator:   evaluator,
 		Logger:      logger,
 		Settings: httpapi.Settings{
 			MaxSearchRange:  cfg.MaxSearchRange,
@@ -161,9 +167,6 @@ func run() error {
 		Logger:     logger,
 	}
 	go engine.Run(ctx)
-	// Alert rules are evaluated every 30 s beside the server (ADR-0005).
-	// Unlike the comparison engine, this assumes a single API instance.
-	evaluator := &alerting.Evaluator{Store: db, Metrics: metricStore, Logger: logger}
 	go evaluator.Run(ctx)
 	handler := otelhttp.NewHandler(router, "infrascope-api",
 		otelhttp.WithFilter(func(r *http.Request) bool {

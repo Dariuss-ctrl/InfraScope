@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,6 +52,26 @@ type Evaluator struct {
 	Logger   *slog.Logger
 	Now      func() time.Time // defaults to time.Now
 	Interval time.Duration    // defaults to DefaultInterval
+
+	lastTick atomic.Int64 // Unix nanoseconds of the last tick that loaded its rules; 0 = none yet
+}
+
+// EvaluatorStatus says when rules were last evaluated, so a stopped
+// evaluator is visible (ADR-0005) instead of silently firing nothing.
+type EvaluatorStatus struct {
+	LastEvaluation *time.Time // nil until the first tick has loaded its rules
+	Interval       time.Duration
+}
+
+// Status reports the last evaluation and the interval. It is safe to call
+// while the evaluator runs.
+func (e *Evaluator) Status() EvaluatorStatus {
+	s := EvaluatorStatus{Interval: e.interval()}
+	if n := e.lastTick.Load(); n != 0 {
+		t := time.Unix(0, n).UTC()
+		s.LastEvaluation = &t
+	}
+	return s
 }
 
 func (e *Evaluator) defaults() {
@@ -60,16 +81,22 @@ func (e *Evaluator) defaults() {
 	if e.Logger == nil {
 		e.Logger = slog.Default()
 	}
+}
+
+// interval is Interval or its default. Interval is never written after
+// construction, so Status can read it while Run is going.
+func (e *Evaluator) interval() time.Duration {
 	if e.Interval <= 0 {
-		e.Interval = DefaultInterval
+		return DefaultInterval
 	}
+	return e.Interval
 }
 
 // Run evaluates at once, then every Interval until ctx is cancelled.
 func (e *Evaluator) Run(ctx context.Context) {
 	e.defaults()
 	e.Tick(ctx)
-	ticker := time.NewTicker(e.Interval)
+	ticker := time.NewTicker(e.interval())
 	defer ticker.Stop()
 	for {
 		select {
@@ -103,6 +130,9 @@ func (e *Evaluator) Tick(ctx context.Context) int {
 			saved++
 		}
 	}
+	// The tick ran, even if a rule's measurement failed: that failure is on
+	// the rule (last_error), not a stopped evaluator.
+	e.lastTick.Store(now.UnixNano())
 	return saved
 }
 

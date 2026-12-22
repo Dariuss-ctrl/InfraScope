@@ -143,6 +143,10 @@ sequenceDiagram
 
 The state transition is a pure function, which is why it can be tested exhaustively with table-driven tests ([ADR-0005](decisions/0005-alert-evaluation-in-the-api.md)).
 
+- **Without data** (no requests in the window), an error-rate or latency rule is not judged. A request rate counts as zero, so a "below N req/s" rule fires when a service goes silent.
+- **Edits.** An edit resets a rule to `ok`, recording a `resolved` event with cause `rule_changed` if it was pending or firing. Each rule carries a version, and an evaluation is saved only for the version it read, so an edit made during an evaluation wins.
+- **Visibility.** `/api/v1/status` reports `alerting.last_evaluation_at`, so a stopped evaluator is visible.
+
 ### 4.5 DeployRadar: deployment → verdict (Phase 4)
 
 ```mermaid
@@ -197,7 +201,7 @@ Everything runs as one Docker Compose project named `infrascope`, on its default
 | Failure | Effect | Detection | Recovery |
 |---|---|---|---|
 | ClickHouse down | Trace and log endpoints return `503 storage_unavailable`; the overview still works. The collector queues and retries, and drops data after queue capacity or the 300 s retry window is used up. | `/api/v1/status`, dashboard banner, `otelcol_exporter_send_failed_*`, `otelcol_exporter_queue_size` | Restart ClickHouse; queued data flushes ([runbook](runbook.md#clickhouse-is-down-or-unhealthy)) |
-| Prometheus down | The overview and alert evaluation stop (`503 metrics_unavailable`); traces and logs still work. The collector retries metric exports. | status endpoint, banner | Restart; alert state resumes from PostgreSQL |
+| Prometheus down | The overview stops (`503 metrics_unavailable`); traces and logs still work. Alert rules keep their state and record the error in `last_error`, so an outage never resolves an alert. The collector retries metric exports. | status endpoint, banner, a rule's `last_error` | Restart; evaluation resumes on the next tick |
 | Collector down | No new telemetry arrives; stored data stays queryable. SDK exporters retry, then drop. | status endpoint; `up{job="otel-collector"} == 0` | Restart the collector |
 | PostgreSQL down | Login, sessions and alerting fail; `/readyz` returns 503 because PostgreSQL is a required dependency. | `/readyz`, status endpoint | Restart; no telemetry is lost (it lives elsewhere) |
 | API down | The dashboard's static assets still load; `/api/` returns 502. | status banner fails to load; container health | Restart. nginx re-resolves the API's address on each request, so no nginx restart is needed. |

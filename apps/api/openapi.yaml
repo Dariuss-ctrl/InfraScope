@@ -447,7 +447,6 @@ paths:
       operationId: listAlertRules
       x-phase: 5
       responses:
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "200":
           description: All rules, ordered by name.
           content:
@@ -459,10 +458,12 @@ paths:
                   rules:
                     type: array
                     items: { $ref: "#/components/schemas/AlertRule" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
     post:
       tags: [alerting]
-      summary: Create an alert rule.
+      summary: Create an alert rule. It starts in state `ok` and is evaluated within 30 s.
       operationId: createAlertRule
       x-phase: 5
       requestBody:
@@ -471,14 +472,18 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/AlertRuleInput" }
       responses:
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "201":
-          description: Created.
+          description: Created. `Location` names the new rule.
+          headers:
+            Location:
+              schema: { type: string, examples: [/api/v1/alert-rules/7] }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AlertRule" }
         "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
 
   /api/v1/alert-rules/{ruleId}:
     parameters:
@@ -489,17 +494,23 @@ paths:
       operationId: getAlertRule
       x-phase: 5
       responses:
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "200":
           description: The rule.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AlertRule" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
     put:
       tags: [alerting]
       summary: Replace an alert rule. Editing resets its state to `ok`.
+      description: >-
+        Any edit, disabling included, resets the rule to `ok`. A pending or
+        firing rule is resolved by the edit, which is recorded as a
+        `resolved` alert with cause `rule_changed`, under the name the alert
+        fired with.
       operationId: updateAlertRule
       x-phase: 5
       requestBody:
@@ -508,7 +519,6 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/AlertRuleInput" }
       responses:
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "200":
           description: Updated.
           content:
@@ -516,17 +526,21 @@ paths:
               schema: { $ref: "#/components/schemas/AlertRule" }
         "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
     delete:
       tags: [alerting]
       summary: Delete an alert rule and its history.
       operationId: deleteAlertRule
       x-phase: 5
       responses:
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "204": { description: Deleted. }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
 
   /api/v1/alerts:
     get:
@@ -537,21 +551,28 @@ paths:
       parameters:
         - name: state
           in: query
-          description: "`active` = pending or firing now; `all` includes resolved history."
+          description: >-
+            `active`: for each rule pending or firing now, the transition that
+            put it there. `resolved`: resolutions only. `all`: every transition.
           schema: { type: string, enum: [active, resolved, all], default: active }
-        - $ref: "#/components/parameters/From"
-        - $ref: "#/components/parameters/To"
+        - name: from
+          in: query
+          description: Only transitions observed at or after this time. Unbounded when absent.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Only transitions observed before this time. Unbounded when absent.
+          schema: { type: string, format: date-time }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "200":
           description: Alerts, newest first.
           content:
             application/json:
               schema:
                 type: object
-                required: [alerts]
+                required: [alerts, next_cursor]
                 properties:
                   alerts:
                     type: array
@@ -559,6 +580,7 @@ paths:
                   next_cursor: { type: [string, "null"] }
         "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/DatabaseUnavailable" }
 
 components:
   securitySchemes:
@@ -659,11 +681,6 @@ components:
       description: >-
         The query exceeded its time limit (`query_timeout`). Narrow the time
         range or add filters.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
-    NotImplemented:
-      description: Defined in the contract but not built yet (`not_implemented`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -920,6 +937,15 @@ components:
         dependencies:
           type: array
           items: { $ref: "#/components/schemas/DependencyStatus" }
+        alerting:
+          type: object
+          description: >-
+            Only on /api/v1/status. When alert rules were last evaluated, so a
+            stopped evaluator shows instead of looking like a quiet system.
+          required: [last_evaluation_at, interval_seconds]
+          properties:
+            last_evaluation_at: { type: [string, "null"], format: date-time }
+            interval_seconds: { type: integer, minimum: 1 }
 
     DependencyStatus:
       type: object
@@ -1129,23 +1155,38 @@ components:
       allOf:
         - $ref: "#/components/schemas/AlertRuleInput"
         - type: object
-          required: [id, state, created_at, updated_at]
+          required: [id, state, active_since, last_evaluated_at, last_error, created_at, updated_at]
           properties:
             id: { type: integer, format: int64 }
             state: { type: string, enum: [ok, pending, firing] }
+            active_since:
+              type: [string, "null"]
+              format: date-time
+              description: When the condition started to hold; null in `ok`. The `for` duration is measured from it.
             last_evaluated_at: { type: [string, "null"], format: date-time }
+            last_error:
+              type: [string, "null"]
+              description: Why the last evaluation failed (Prometheus unreachable, for example); null after a success. The state is kept meanwhile.
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
 
     Alert:
       type: object
-      required: [rule_id, rule_name, service, state, value, observed_at]
+      required: [id, rule_id, rule_name, service, state, cause, value, query, observed_at]
       properties:
+        id: { type: integer, format: int64 }
         rule_id: { type: integer, format: int64 }
-        rule_name: { type: string }
+        rule_name: { type: string, description: The rule's name when the transition happened. }
         service: { type: string }
         state: { type: string, enum: [pending, firing, resolved] }
+        cause:
+          type: string
+          enum: [evaluation, rule_changed]
+          description: "`rule_changed`: an edit of the rule reset it to `ok` (only for `resolved`)."
         value:
           type: [number, "null"]
           description: The signal's value when the transition happened; null when there was none (no requests in the window, or a reset by an edit of the rule).
+        query:
+          type: string
+          description: The PromQL that produced `value`, evaluated at `observed_at`; empty for an edit.
         observed_at: { type: string, format: date-time }

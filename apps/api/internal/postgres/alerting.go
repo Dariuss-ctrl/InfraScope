@@ -3,6 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -157,15 +160,9 @@ func (db *DB) SaveEvaluationError(ctx context.Context, ruleID int64, version int
 	return classify(err)
 }
 
-// RuleEvents returns a rule's recorded transitions, newest first, at most
-// limit of them.
-func (db *DB) RuleEvents(ctx context.Context, ruleID int64, limit int) ([]alerting.Event, error) {
-	rows, err := db.pool.Query(ctx, `
-		SELECT id, rule_id, rule_name, service, state, cause, value, query, observed_at
-		FROM alert_events
-		WHERE rule_id = $1
-		ORDER BY observed_at DESC, id DESC
-		LIMIT $2`, ruleID, limit)
+const eventColumns = `e.id, e.rule_id, e.rule_name, e.service, e.state, e.cause, e.value, e.query, e.observed_at`
+
+func collectEvents(rows pgx.Rows, err error) ([]alerting.Event, error) {
 	if err != nil {
 		return nil, classify(err)
 	}
@@ -179,6 +176,62 @@ func (db *DB) RuleEvents(ctx context.Context, ruleID int64, limit int) ([]alerti
 		return ev, err
 	})
 	return events, classify(err)
+}
+
+// RuleEvents returns a rule's recorded transitions, newest first, at most
+// limit of them.
+func (db *DB) RuleEvents(ctx context.Context, ruleID int64, limit int) ([]alerting.Event, error) {
+	return collectEvents(db.pool.Query(ctx, `
+		SELECT `+eventColumns+`
+		FROM alert_events e
+		WHERE e.rule_id = $1
+		ORDER BY e.observed_at DESC, e.id DESC
+		LIMIT $2`, ruleID, limit))
+}
+
+// Alerts lists events newest first. The active listing is, for each rule
+// pending or firing now, its latest transition: the one that put it there.
+// Pages are keyed on (observed_at, id), the listing's order, because an edit
+// can record an event with a later id but an earlier time than an
+// evaluation that was already running.
+func (db *DB) Alerts(ctx context.Context, f alerting.AlertFilter) ([]alerting.Event, error) {
+	var (
+		conds []string
+		args  []any
+	)
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	source := "alert_events e"
+	switch f.State {
+	case alerting.ListActive:
+		source = `alert_rules r CROSS JOIN LATERAL (
+			SELECT * FROM alert_events x WHERE x.rule_id = r.id
+			ORDER BY x.observed_at DESC, x.id DESC LIMIT 1) e`
+		conds = append(conds, "r.state <> 'ok'", "e.state <> 'resolved'")
+	case alerting.ListResolved:
+		conds = append(conds, "e.state = 'resolved'")
+	case alerting.ListAll:
+	default:
+		return nil, fmt.Errorf("postgres: unknown alert listing %q", f.State)
+	}
+	if !f.From.IsZero() {
+		conds = append(conds, "e.observed_at >= "+arg(f.From))
+	}
+	if !f.To.IsZero() {
+		conds = append(conds, "e.observed_at < "+arg(f.To))
+	}
+	if c := f.After; c != nil {
+		conds = append(conds, "(e.observed_at, e.id) < ("+arg(c.ObservedAt)+", "+arg(c.ID)+")")
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = "WHERE " + strings.Join(conds, " AND ")
+	}
+	return collectEvents(db.pool.Query(ctx,
+		"SELECT "+eventColumns+" FROM "+source+" "+where+
+			" ORDER BY e.observed_at DESC, e.id DESC LIMIT "+arg(f.Limit), args...))
 }
 
 func insertEvent(ctx context.Context, tx pgx.Tx, ruleID int64, name, service string, t alerting.Transition) error {

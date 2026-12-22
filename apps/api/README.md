@@ -14,7 +14,8 @@ InfraScope's query and configuration API: Go standard library `net/http`, JSON o
 | `GET /api/v1/diagnostics/schema` | session | ClickHouse: which tables and skip indexes are missing, and their effect |
 | `POST /api/v1/webhooks/github` | HMAC signature | PostgreSQL: GitHub `deployment_status` deliveries (DeployRadar) |
 | `GET /api/v1/deployments` · `GET /api/v1/deployments/{deploymentId}` | session | PostgreSQL: deployments, status history and comparison evidence |
-| `/api/v1/alert-rules`, `/api/v1/alerts` | session | `501` until Phase 5 |
+| `GET`·`POST /api/v1/alert-rules` · `GET`·`PUT`·`DELETE /api/v1/alert-rules/{ruleId}` | session | PostgreSQL: alert rules with their current state |
+| `GET /api/v1/alerts` | session | PostgreSQL: alert transitions (`active`, `resolved` or `all`) |
 
 ## How it is built
 
@@ -24,6 +25,7 @@ InfraScope's query and configuration API: Go standard library `net/http`, JSON o
 - **Keyset pagination.** Cursors encode `(sort value, tie-breaker)`, so rows sharing a timestamp or duration never skip or repeat across pages. Pages hold at most 500 results, and a trace response at most 10,000 spans (`truncated: true` beyond that).
 - **Sessions (ADR-0006).** bcrypt password hashes. Random 256-bit tokens stored only as SHA-256 hashes. An `HttpOnly`, `SameSite=Strict` cookie. A same-origin check on state-changing requests. Per-client login rate limiting (5 attempts, then one more every 12 s).
 - **DeployRadar (ADR-0007).** The webhook is verified by `X-Hub-Signature-256` before anything is stored, every verified delivery is stored before it is processed, and statuses are applied by their own time, so redeliveries and late arrivals change nothing. A worker goroutine claims due comparisons with `FOR UPDATE SKIP LOCKED`, measures both windows in Prometheus, and stores the values with the exact PromQL behind them. The verdict rules are one pure function, `deployradar.Judge`.
+- **Alerting (ADR-0005).** A goroutine evaluates every enabled rule every 30 s: one instant PromQL query each (the service overview's query, so an alert agrees with its chart), then the pure state machine `alerting.Next`, then the new state and its event in one transaction. Each rule carries a version, so an edit made during an evaluation wins. If Prometheus cannot answer, a rule keeps its state and records `last_error`. `/api/v1/status` reports when rules were last evaluated, so a stopped evaluator is visible. It assumes a single API instance.
 - **Self-observability.** The API exports its own traces, metrics and logs as `infrascope-api`. Its outgoing ClickHouse and Prometheus calls appear as client spans.
 
 ## Layout

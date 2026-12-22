@@ -26,6 +26,7 @@ import (
 	validator "github.com/pb33f/libopenapi-validator"
 	"golang.org/x/crypto/bcrypt"
 
+	"infrascope/api/internal/alerting"
 	"infrascope/api/internal/auth"
 	"infrascope/api/internal/clickhouse"
 	"infrascope/api/internal/health"
@@ -146,6 +147,7 @@ func (s stack) handler() http.Handler {
 	d := Deps{
 		Health: health.NewChecker(2*time.Second, logger), Auth: authSvc, Limiter: auth.NewLimiter(100, time.Second),
 		Telemetry: chStore, Metrics: prom, Logger: logger,
+		Alerts: db, Evaluator: &fakeEvaluator{status: alerting.EvaluatorStatus{Interval: alerting.DefaultInterval}},
 		Settings: Settings{MaxSearchRange: 24 * time.Hour, MaxMetricsRange: 7 * 24 * time.Hour, MaxSpans: 10_000},
 	}
 	if s.telemetry != nil {
