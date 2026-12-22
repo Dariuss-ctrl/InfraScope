@@ -1,6 +1,6 @@
 # InfraScope — Runbook
 
-Operational procedures for a single-node InfraScope deployment. Run every command from the repository root, with a `.env` file in place (`cp .env.example .env`).
+Operational procedures for a single-node InfraScope deployment. Run every command from the repository root, with a `.env` file in place (`make setup`, or `bash scripts/setup.sh`).
 
 > **No `make`?** (e.g. Windows without WSL) Every target is a thin wrapper. Define the Compose prefix once and use the equivalents in the table:
 >

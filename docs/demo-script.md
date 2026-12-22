@@ -7,7 +7,7 @@ A ten-minute demonstration of the workflow InfraScope exists for: **from a laten
 ## Setup
 
 ```bash
-cp .env.example .env          # then change every password in it
+make setup                    # .env with generated passwords
 make up && make smoke         # stack is up and healthy
 make demo-fix                 # start from the healthy state: index present
 ```

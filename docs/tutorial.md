@@ -30,14 +30,12 @@ You need:
 ```bash
 git clone https://github.com/Dariuss-ctrl/InfraScope.git
 cd InfraScope
-cp .env.example .env
+make setup       # without make: bash scripts/setup.sh
 ```
 
-Open `.env` and set it up:
+`make setup` creates `.env` from `.env.example`. It gives each service its own random password, and sets the webhook secret that turns on DeployRadar for Part 4. It never overwrites an existing `.env`, because the databases keep the passwords they were first created with. It prints the dashboard address, the admin username, and where to find the password. It never prints a password.
 
-1. **Replace every `change-me-…` password.** Use letters, digits, `-`, `_` and `.` only, because some passwords end up inside connection URLs. `openssl rand -hex 16` makes a good one.
-2. **Turn on DeployRadar** for Part 4 by setting a webhook secret: `INFRASCOPE_GITHUB_WEBHOOK_SECRET=` followed by the output of `openssl rand -hex 32`.
-3. **Shorten DeployRadar's windows for this tutorial**, so you wait minutes rather than a quarter of an hour: `INFRASCOPE_DEPLOYRADAR_WINDOW=3m` and `INFRASCOPE_DEPLOYRADAR_SETTLE=1m`. Put the defaults (`10m`, `2m`) back for real use.
+One edit is left for this tutorial. **Shorten DeployRadar's windows**, so you wait minutes rather than a quarter of an hour: in `.env`, set `INFRASCOPE_DEPLOYRADAR_WINDOW=3m` and `INFRASCOPE_DEPLOYRADAR_SETTLE=1m`. Put the defaults (`10m`, `2m`) back for real use.
 
 Start the stack:
 

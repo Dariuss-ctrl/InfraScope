@@ -15,14 +15,18 @@ DURATION ?= 2m
 S        ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help up up-debug down reset ps logs smoke load demo-fix demo-reset demo-slow demo-slow-off demo-deploy config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
+.PHONY: help setup up up-debug down reset ps logs smoke load demo-fix demo-reset demo-slow demo-slow-off demo-deploy config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
 
+setup: ## Create .env with generated passwords and secrets (never overwrites it)
+	bash scripts/setup.sh
+
+# Targets that need .env create it the same way, so a fresh clone never runs
+# on the example's placeholder passwords.
 .env:
-	cp .env.example .env
-	@echo "Created .env from .env.example. Change its passwords before exposing anything."
+	bash scripts/setup.sh
 
 up: .env ## Build and start the stack, waiting until every service is healthy
 	$(COMPOSE) up -d --build --wait
