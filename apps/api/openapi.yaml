@@ -1145,5 +1145,7 @@ components:
         rule_name: { type: string }
         service: { type: string }
         state: { type: string, enum: [pending, firing, resolved] }
-        value: { type: number, description: The signal's value when the transition happened. }
+        value:
+          type: [number, "null"]
+          description: The signal's value when the transition happened; null when there was none (no requests in the window, or a reset by an edit of the rule).
         observed_at: { type: string, format: date-time }
