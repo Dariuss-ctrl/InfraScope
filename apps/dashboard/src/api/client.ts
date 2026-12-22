@@ -59,6 +59,14 @@ export function apiPost<T = void>(path: string, body?: unknown): Promise<T> {
   return request<T>('POST', path, body)
 }
 
+export function apiPut<T = void>(path: string, body: unknown): Promise<T> {
+  return request<T>('PUT', path, body)
+}
+
+export function apiDelete(path: string): Promise<void> {
+  return request<void>('DELETE', path, undefined)
+}
+
 async function request<T>(
   method: string,
   path: string,
