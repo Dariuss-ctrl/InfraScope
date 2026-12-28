@@ -32,6 +32,8 @@ const TimeSeriesChart = lazy(() =>
   import('../components/TimeSeriesChart.tsx').then((m) => ({ default: m.TimeSeriesChart })),
 )
 
+const connectGuide = 'https://github.com/Dariuss-ctrl/InfraScope/blob/main/docs/connect-your-app.md'
+
 // A relative range follows the clock, so its numbers keep refreshing.
 function refreshInterval(range: TimeRange): number | false {
   return 'preset' in range ? 30_000 : false
@@ -62,7 +64,16 @@ export function ServicesPage() {
       {services.isPending && <p className="loading">Loading services…</p>}
       {services.isError && <ErrorState error={services.error} />}
       {services.data?.length === 0 && (
-        <p className="empty">No service reported any requests in this time range.</p>
+        <div className="empty">
+          <p>No service reported any requests in this time range.</p>
+          <p>
+            Connecting your own app?{' '}
+            <a href={connectGuide} target="_blank" rel="noreferrer">
+              Follow the guide
+            </a>
+            , then run <code>make check-app S=your-service</code> to see what arrived.
+          </p>
+        </div>
       )}
       <div className="stack">
         {services.data?.map((summary) => (

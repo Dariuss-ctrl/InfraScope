@@ -1,5 +1,7 @@
 # Tutorial: your first hour with InfraScope
 
+> **Only want to connect your own app?** Skip the demo and go to [Connect your app](connect-your-app.md).
+
 This tutorial takes you from a fresh clone to two real investigations:
 
 1. **Start InfraScope** and log in.
@@ -147,6 +149,14 @@ export OTEL_SERVICE_NAME=checkout
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 export OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=local
+export OTEL_SEMCONV_STABILITY_OPT_IN=http      # the metric name the overview reads
+export OTEL_METRIC_EXPORT_INTERVAL=15000       # the 60 s default leaves the charts empty
+```
+
+**[Connect your app](connect-your-app.md)** has the full commands for Node.js, Python, Java and Docker. Then check what arrived:
+
+```bash
+make check-app S=checkout     # without make: bash scripts/check-app.sh checkout
 ```
 
 What appears where:
@@ -183,6 +193,7 @@ make reset    # stop and delete all data   (without make: $COMPOSE down -v --rem
 | Login fails | [Logging in fails](runbook.md#logging-in-fails) |
 | `make demo-deploy` fails with `webhooks_disabled` or a secret message | `INFRASCOPE_GITHUB_WEBHOOK_SECRET` is missing from `.env`. Set it as in Part 1, then `make up`. |
 | A deployment stays *comparing…* | [A deployment comparison stays pending](runbook.md#a-deployment-comparison-stays-pending) |
+| Your own app is missing, or its charts are empty | [Connect your app](connect-your-app.md#if-something-is-missing) |
 | Every deployment says *Not enough traffic* | [Every deployment comes back insufficient_data](runbook.md#every-deployment-comes-back-insufficient_data) |
 
 ## Where next

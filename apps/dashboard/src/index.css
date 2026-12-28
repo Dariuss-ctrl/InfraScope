@@ -710,6 +710,10 @@ input[type='checkbox'] {
   border-radius: var(--radius);
 }
 
+.empty > :last-child {
+  margin-bottom: 0;
+}
+
 .empty--inset {
   padding: 2rem 1rem;
   background: none;

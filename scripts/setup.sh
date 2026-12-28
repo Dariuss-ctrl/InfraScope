@@ -121,6 +121,9 @@ webhook secret. Keep it: the databases are created with these passwords.
 
 Next, start the stack:
 
-  make up
-  (without make: docker compose --env-file .env -f deployments/docker-compose.yml up -d --build --wait)
+  make up         with the demo shop, for the tutorial
+  make up-core    InfraScope alone, for your own app (docs/connect-your-app.md)
+
+  Without make: docker compose --env-file .env -f deployments/docker-compose.yml up -d --build --wait
+  and for InfraScope alone, add: otel-collector dashboard
 EOF

@@ -13,10 +13,13 @@ Operational procedures for a single-node InfraScope deployment. Run every comman
 | Task | Make | Docker Compose equivalent |
 |---|---|---|
 | Start (build, wait until healthy) | `make up` | `$COMPOSE up -d --build --wait` |
+| Start without the demo shop, for your own app | `make up-core` | `$COMPOSE up -d --build --wait otel-collector dashboard` |
 | Start with internal ports exposed on localhost | `make up-debug` | `$COMPOSE -f deployments/docker-compose.debug.yml up -d --build --wait` |
 | Container status and health | `make ps` | `$COMPOSE ps` |
 | Follow logs (all, or one service) | `make logs` / `make logs S=otel-collector` | `$COMPOSE logs -f --tail=200 otel-collector` |
 | Smoke test | `make smoke` | `bash scripts/smoke.sh` |
+| Smoke test after `make up-core` | `make smoke-core` | `bash scripts/smoke.sh --core` |
+| Check that your app's telemetry arrives | `make check-app S=checkout` | `bash scripts/check-app.sh checkout` |
 | Generate load against the running stack | `make load RATE=20 DURATION=2m` | `$COMPOSE --profile load run --rm --no-deps -e RATE=20 -e DURATION=2m k6` |
 | End-to-end telemetry test (needs a running stack) | `make test-pipeline` | see [tests/pipeline](../tests/pipeline/README.md) |
 | Browser journeys (needs a running stack) | `make test-e2e` | see [tests/e2e](../tests/e2e/README.md) |

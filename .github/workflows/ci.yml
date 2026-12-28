@@ -104,6 +104,8 @@ jobs:
         env:
           SETUP_TEST_REQUIRE_CONFIG_CHECK: "1"
         run: bash scripts/setup_test.sh
+      - name: App check script (scripts/check-app_test.sh)
+        run: bash scripts/check-app_test.sh
 
   setup-macos:
     # macOS has bash 3.2 and BSD tools; the setup script must work there too.
@@ -113,6 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bash scripts/setup_test.sh
+      - run: bash scripts/check-app_test.sh
 
   smoke:
     name: Stack smoke, pipeline and browser tests
@@ -135,13 +138,19 @@ jobs:
           go-version: "1.27.x"
           cache-dependency-path: "**/go.sum"
       - run: cp .env.example .env
-      - name: Start the stack
+      - name: Start InfraScope alone, as docs/connect-your-app.md does
+        run: |
+          $COMPOSE up -d --build --wait --wait-timeout 300 otel-collector dashboard
+          bash scripts/smoke.sh --core
+      - name: Start the rest of the stack
         run: $COMPOSE up -d --build --wait --wait-timeout 300
       - run: bash scripts/smoke.sh
       - name: Pipeline test (request -> trace, logs and metrics, through the API)
         run: |
           set -a; . ./.env; set +a
           cd tests/pipeline && INFRASCOPE_PIPELINE=1 go test -count=1 -v ./...
+      - name: App check script finds the demo service
+        run: bash scripts/check-app.sh demo-service
       - uses: actions/setup-node@v7
         with:
           node-version-file: apps/dashboard/.nvmrc
