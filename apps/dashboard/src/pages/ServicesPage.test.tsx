@@ -270,9 +270,12 @@ describe('service overview', () => {
     )
   })
 
-  it('says when no service reported any requests', async () => {
+  it('says when no service reported any requests, and how to connect one', async () => {
     withServices()
     renderApp('/services')
     expect(await screen.findByText('No service reported any requests in this time range.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Follow the guide' }).getAttribute('href')).toMatch(
+      /docs\/connect-your-app\.md$/,
+    )
   })
 })

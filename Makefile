@@ -15,7 +15,7 @@ DURATION ?= 2m
 S        ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up up-debug down reset ps logs smoke load demo-fix demo-reset demo-errors demo-errors-off demo-slow demo-slow-off demo-deploy config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
+.PHONY: help setup up up-core up-debug down reset ps logs smoke smoke-core check-app load demo-fix demo-reset demo-errors demo-errors-off demo-slow demo-slow-off demo-deploy config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
@@ -30,6 +30,10 @@ setup: ## Create .env with generated passwords and secrets (never overwrites it)
 
 up: .env ## Build and start the stack, waiting until every service is healthy
 	$(COMPOSE) up -d --build --wait
+
+up-core: .env ## Start InfraScope alone, without the demo shop, to use with your own app
+	@# The two entry points; Compose adds the stores and the API they depend on.
+	$(COMPOSE) up -d --build --wait otel-collector dashboard
 
 up-debug: .env ## Same as up, plus internal ports published on localhost
 	$(COMPOSE_DEBUG) up -d --build --wait
@@ -48,6 +52,13 @@ logs: ## Follow logs for all services, or one with S=<service>
 
 smoke: ## Check a running stack end to end
 	bash scripts/smoke.sh
+
+smoke-core: ## Check a stack started with up-core
+	bash scripts/smoke.sh --core
+
+check-app: ## Check that your own app's telemetry arrives: S=<its OTEL_SERVICE_NAME>
+	@test -n "$(S)" || { echo "usage: make check-app S=checkout"; exit 2; }
+	@bash scripts/check-app.sh "$(S)"
 
 load: .env ## Run the k6 workload against the running stack (RATE=20 DURATION=2m)
 	@# --no-deps: never (re)start the system under test from the load generator.

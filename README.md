@@ -64,6 +64,11 @@ Details: [docs/architecture.md](docs/architecture.md).
 
 ## Quickstart
 
+Two ways in:
+
+- **Connect your own app:** `make setup && make up-core` starts InfraScope without the demo shop. Then follow **[Connect your app](docs/connect-your-app.md)**.
+- **Try the demo first:** the steps below.
+
 New here? The **[tutorial](docs/tutorial.md)** takes you from a fresh clone to finding a slow query and catching a bad deployment, step by step, in about an hour.
 
 Requirements: Docker with Compose v2, and `openssl` (Git Bash on Windows has it). `make` is optional.
@@ -146,6 +151,7 @@ docs/             spec, architecture, ADRs, runbook, benchmarks
 
 ## Documentation
 
+- [Connect your app](docs/connect-your-app.md): Node.js, Python, Java or Docker, and how to check it worked
 - [Tutorial](docs/tutorial.md): your first hour, from clone to two investigations
 - [Specification](docs/SPEC.md): requirements, data model, API, security, testing, roadmap
 - [Architecture](docs/architecture.md): components, flows, topology, failure modes
