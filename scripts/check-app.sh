@@ -128,6 +128,20 @@ Nothing from '$service' in the last hour. Check, in this order:
 EOF
   seen=$(grep -o '"name":"[^"]*"' <<<"$services" | cut -d'"' -f4 | tr '\n' ' ' || true)
   if [[ -n $seen ]]; then echo "Services that are reporting: $seen"; fi
+elif [[ $traces = no && $metrics = no ]]; then
+  # Logs alone mean the SDK runs and exports, but nothing instruments the
+  # web framework: the variables are fine, the instrumentation is missing.
+  cat <<EOF
+Logs from '$service' arrive, but no traces or request metrics: OpenTelemetry
+is running, but nothing instruments the app's web framework.
+  - Python: run 'opentelemetry-bootstrap -a install' after the app's own
+    packages are installed (in a Dockerfile, on a later line). It only adds
+    instrumentation for the libraries it finds.
+  - Node.js: NODE_OPTIONS must include
+    --require @opentelemetry/auto-instrumentations-node/register
+  Then restart the app and send it requests. See "Start your app with
+  OpenTelemetry" in docs/connect-your-app.md.
+EOF
 elif [[ $metrics = no ]]; then
   cat <<EOF
 The app is connected, but the Services page has no request metrics for it:
