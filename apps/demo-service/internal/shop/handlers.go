@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
+	"reflect"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -28,8 +32,9 @@ type Repository interface {
 // NewHandler returns the shop's HTTP API (docs/SPEC.md, section 9). Every
 // request except health checks writes an access log record in its trace
 // context. inventory may be nil, in which case orders reserve no stock.
-func NewHandler(repo Repository, inventory Inventory, logger *slog.Logger) http.Handler {
-	a := &api{repo: repo, inventory: inventory, logger: logger}
+// faults may be nil, in which case there is no S2 switch and no /admin routes.
+func NewHandler(repo Repository, inventory Inventory, faults *Faults, logger *slog.Logger) http.Handler {
+	a := &api{repo: repo, inventory: inventory, faults: faults, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
 	mux.HandleFunc("GET /{$}", a.index)
@@ -38,6 +43,10 @@ func NewHandler(repo Repository, inventory Inventory, logger *slog.Logger) http.
 	mux.HandleFunc("GET /orders", a.ordersByCustomer)
 	mux.HandleFunc("POST /orders", a.createOrder)
 	mux.HandleFunc("GET /orders/{id}", a.getOrder)
+	if faults != nil {
+		mux.HandleFunc("GET /admin/faults", fromLoopback(a.getFaults))
+		mux.HandleFunc("POST /admin/faults", fromLoopback(a.setFaults))
+	}
 	return a.accessLog(mux)
 }
 
@@ -67,6 +76,7 @@ func traceIDHeader(next http.Handler) http.Handler {
 type api struct {
 	repo      Repository
 	inventory Inventory
+	faults    *Faults
 	logger    *slog.Logger
 }
 
@@ -168,6 +178,14 @@ func (a *api) createOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	// Scenario S2 fails an order before it reserves stock, so a failed order
+	// takes nothing from inventory.
+	if a.faults != nil {
+		if err := a.faults.orderFault(); err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+	}
 
 	// Stock first, so an order is only taken for goods that exist. A
 	// reservation whose order then fails to save is not given back: the
@@ -221,15 +239,32 @@ func (a *api) getOrder(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serverError records err on the request's span, logs it in the trace
-// context, and answers 500 without exposing the error to the client.
+// serverError records err on the request's span as an exception event, logs
+// it in the trace context, and answers 500 without exposing the error to the
+// client. The event and the ERROR log carry the same exception type, message
+// and stack trace, so either leads to the other.
 func (a *api) serverError(w http.ResponseWriter, r *http.Request, err error) {
-	trace.SpanFromContext(r.Context()).RecordError(err)
+	stack := string(debug.Stack())
+	trace.SpanFromContext(r.Context()).RecordError(err,
+		trace.WithAttributes(attribute.String("exception.stacktrace", stack)))
 	a.logger.ErrorContext(r.Context(), "request failed",
 		slog.String("http.route", route(r)),
 		slog.Any("error", err),
+		slog.String("exception.type", exceptionType(err)),
+		slog.String("exception.message", err.Error()),
+		slog.String("exception.stacktrace", stack),
 	)
 	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+// exceptionType names err's type as the OpenTelemetry SDK does in
+// RecordError, so the log and the span event agree.
+func exceptionType(err error) string {
+	t := reflect.TypeOf(err)
+	if t.PkgPath() == "" && t.Name() == "" {
+		return t.String()
+	}
+	return t.PkgPath() + "." + t.Name()
 }
 
 // dependencyError is serverError for a dependency that failed (scenario S3):
@@ -242,6 +277,47 @@ func (a *api) dependencyError(w http.ResponseWriter, r *http.Request, err error)
 		slog.Any("error", err),
 	)
 	writeError(w, http.StatusServiceUnavailable, "inventory unavailable, try again")
+}
+
+type faultsBody struct {
+	ErrorRate *float64 `json:"error_rate"` // 0 to 1; 0 turns the fault off
+}
+
+func (a *api) getFaults(w http.ResponseWriter, _ *http.Request) {
+	rate := a.faults.ErrorRate()
+	writeJSON(w, http.StatusOK, faultsBody{ErrorRate: &rate})
+}
+
+func (a *api) setFaults(w http.ResponseWriter, r *http.Request) {
+	var body faultsBody
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || body.ErrorRate == nil {
+		writeError(w, http.StatusBadRequest, `body must be {"error_rate": <0 to 1>}`)
+		return
+	}
+	rate := *body.ErrorRate
+	if math.IsNaN(rate) || rate < 0 || rate > 1 {
+		writeError(w, http.StatusBadRequest, "error_rate must be from 0 to 1")
+		return
+	}
+	a.faults.SetErrorRate(rate)
+	a.logger.WarnContext(r.Context(), "fault switch changed", slog.Float64("order_error_rate", rate))
+	writeJSON(w, http.StatusOK, faultsBody{ErrorRate: &rate})
+}
+
+// fromLoopback serves only requests from the same machine, which in Compose
+// means from inside the container (make demo-errors). The shop's port is
+// published, and the fault switch must not be reachable through it.
+func fromLoopback(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+			writeError(w, http.StatusForbidden, "the fault switch only answers from inside the container: use make demo-errors")
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (a *api) accessLog(next http.Handler) http.Handler {

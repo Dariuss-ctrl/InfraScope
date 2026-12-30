@@ -21,6 +21,7 @@ Operational procedures for a single-node InfraScope deployment. Run every comman
 | End-to-end telemetry test (needs a running stack) | `make test-pipeline` | see [tests/pipeline](../tests/pipeline/README.md) |
 | Browser journeys (needs a running stack) | `make test-e2e` | see [tests/e2e](../tests/e2e/README.md) |
 | Scenario S1: drop / restore the index | `make demo-reset` / `make demo-fix` | `$COMPOSE exec -T postgres psql -U postgres -d shop -c "DROP INDEX CONCURRENTLY IF EXISTS orders_customer_email_idx"` |
+| Scenario S2: fail / stop failing a share of orders | `make demo-errors ERROR_RATE=0.2` / `make demo-errors-off` | `$COMPOSE exec -T demo-service /usr/local/bin/demo-service fault error_rate=0.2` (`fault off` to restore) |
 | Scenario S3: slow down / restore `inventory` | `make demo-slow LATENCY=2s` / `make demo-slow-off` | `$COMPOSE exec -T inventory /usr/local/bin/inventory fault latency=2s` (`fault off` to restore) |
 | Scenario S4: deploy a demo release and report it to DeployRadar | `make demo-deploy V=v2 ERROR_RATE=0.2` | `bash scripts/deploy-demo.sh v2 0.2` |
 | Stop, keep data | `make down` | `$COMPOSE down` |

@@ -12,6 +12,7 @@ The toy shop that InfraScope observes: a Go HTTP API over its own `shop` Postgre
 | `POST /orders` | `{"customer_email", "product_id", "quantity"}`, priced from the product table. Reserves the stock in [`inventory`](../inventory/README.md) first: 409 when there is not enough, 503 when `inventory` does not answer in time (S3). |
 | `GET /orders/{id}` | one order |
 | `GET /healthz` | liveness; not traced or logged |
+| `GET /admin/faults`, `POST /admin/faults` | read or set the S2 fault switch: `{"error_rate": 0.2}` fails that share of `POST /orders`. Answers only from loopback, so from inside the container; through the published port it answers 403. |
 
 Every response carries `X-Trace-Id`, the ID of the request's trace.
 
@@ -21,7 +22,7 @@ Every response carries `X-Trace-Id`, the ID of the request's trace.
 |---|---|---|
 | Traces | `otelhttp` server spans named after the route (`GET /orders/{id}`); `otelpgx` child spans per statement with `db.query.text` and `db.system.name`; an `otelhttp` client span for the call to `inventory`, which carries the trace context on | the slow `SELECT … WHERE customer_email = $1` under S1; the client span that timed out under S3 |
 | Metrics | `http.server.request.duration` histogram labelled with `http.route`; Go runtime metrics; pgx pool and `db.client.operation.duration` metrics | p95 per route |
-| Logs | `slog` through the `otelslog` bridge (and JSON on stdout): an access-log record per request, `order created`, `slow query` at WARN, and `dependency failed` at ERROR | every record carries the trace and span IDs of the code that wrote it |
+| Logs | `slog` through the `otelslog` bridge (and JSON on stdout): an access-log record per request, `order created`, `slow query` at WARN, `dependency failed` at ERROR, and `request failed` at ERROR for a 500, with the same `exception.type`, `exception.message` and `exception.stacktrace` as the span's exception event | every record carries the trace and span IDs of the code that wrote it |
 
 Exporters are configured with the standard OpenTelemetry variables. In Compose they send OTLP/HTTP to the collector. `OTEL_TRACES_EXPORTER=console` (or `none`) works for local experiments.
 
@@ -33,6 +34,17 @@ make demo-fix     # create it again (CREATE INDEX CONCURRENTLY, safe under load)
 ```
 
 The full walkthrough is in [docs/demo-script.md](../../docs/demo-script.md).
+
+## Scenario S2: error burst
+
+```bash
+make demo-errors ERROR_RATE=0.2   # demo-service fault error_rate=0.2
+make demo-errors-off              # demo-service fault off
+```
+
+A share of `POST /orders` fail after validation and before stock is reserved, so a failed order takes nothing from `inventory`. Each failure is a 500, an `exception` event on the server span (`*shop.OrderFaultError`, with its stack trace) and an ERROR log `request failed` with the same exception and trace ID. Reads and invalid orders are never affected. The switch lives in memory: a restart, or `make demo-deploy`, turns it off.
+
+It differs from S4's `DEMO_FAULT_ERROR_RATE`, which is set at startup and fails every kind of storage call, because it stands for a bad release.
 
 ## Configuration
 
@@ -53,7 +65,7 @@ On first start the service creates its schema and seeds the data inside one tran
 ## Layout
 
 ```
-cmd/demo-service/    wiring, graceful shutdown, healthcheck subcommand
+cmd/demo-service/    wiring, graceful shutdown, healthcheck and fault subcommands
 internal/config/     environment configuration
 internal/telemetry/  OpenTelemetry SDK setup (traces, metrics, logs, runtime)
 internal/shop/       schema, seed, store, slow-query tracer, HTTP API, inventory client

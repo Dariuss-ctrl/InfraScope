@@ -15,7 +15,7 @@ DURATION ?= 2m
 S        ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up up-debug down reset ps logs smoke load demo-fix demo-reset demo-slow demo-slow-off demo-deploy config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
+.PHONY: help setup up up-debug down reset ps logs smoke load demo-fix demo-reset demo-errors demo-errors-off demo-slow demo-slow-off demo-deploy config-check lint vulncheck test test-integration test-pipeline test-e2e fmt
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
@@ -58,6 +58,12 @@ demo-fix: ## Scenario S1: add the missing index on orders.customer_email
 
 demo-reset: ## Scenario S1: drop the index again (the "bad deploy")
 	$(SHOP_PSQL) "DROP INDEX CONCURRENTLY IF EXISTS orders_customer_email_idx"
+
+demo-errors: ## Scenario S2: ERROR_RATE=0.2 of POST /orders fail with a logged exception
+	$(COMPOSE) exec -T demo-service /usr/local/bin/demo-service fault error_rate=$(or $(ERROR_RATE),0.2)
+
+demo-errors-off: ## Scenario S2: orders stop failing
+	$(COMPOSE) exec -T demo-service /usr/local/bin/demo-service fault off
 
 demo-slow: ## Scenario S3: inventory answers LATENCY=2s late, past the order timeout (500ms)
 	$(COMPOSE) exec -T inventory /usr/local/bin/inventory fault latency=$(or $(LATENCY),2s)

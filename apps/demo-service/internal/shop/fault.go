@@ -3,7 +3,51 @@ package shop
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
+	"sync/atomic"
 )
+
+// Faults is the runtime fault switch of scenario S2: a share of POST /orders
+// fail, as if the order code had a bug that only some orders hit. It starts
+// off, is set through POST /admin/faults, and resets when the process
+// restarts. It is safe for concurrent use.
+type Faults struct {
+	rate   atomic.Uint64 // math.Float64bits of the share, 0 to 1
+	random func() float64
+}
+
+// NewFaults returns the switch, off. random returns a number in [0, 1), for
+// example rand.Float64.
+func NewFaults(random func() float64) *Faults {
+	return &Faults{random: random}
+}
+
+// ErrorRate is the share of orders currently made to fail.
+func (f *Faults) ErrorRate() float64 { return math.Float64frombits(f.rate.Load()) }
+
+// SetErrorRate makes a share rate (0 to 1) of orders fail; 0 turns it off.
+func (f *Faults) SetErrorRate(rate float64) { f.rate.Store(math.Float64bits(rate)) }
+
+// orderFault returns the error to fail this order with, or nil.
+func (f *Faults) orderFault() error {
+	rate := f.ErrorRate()
+	if rate <= 0 || f.random() >= rate {
+		return nil
+	}
+	return &OrderFaultError{Rate: rate}
+}
+
+// OrderFaultError is the exception scenario S2 injects. It is a type of its
+// own, so the exception event and the ERROR log name it, and a person
+// reading either can tell an injected failure from a real one.
+type OrderFaultError struct {
+	Rate float64
+}
+
+func (e *OrderFaultError) Error() string {
+	return fmt.Sprintf("order failed: injected by the S2 fault switch (error_rate %g)", e.Rate)
+}
 
 // ErrInjectedFault is the error a faulty repository returns. It reaches the
 // client as an ordinary 500, and the span and log as a recorded error, so

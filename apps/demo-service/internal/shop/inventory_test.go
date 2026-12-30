@@ -131,7 +131,7 @@ func TestOrdersReserveStockFirst(t *testing.T) {
 			inv := &fakeInventory{err: tc.err}
 			repo := &countingRepo{}
 			var logs bytes.Buffer
-			h := NewHandler(repo, inv, slog.New(slog.NewTextHandler(&logs, nil)))
+			h := NewHandler(repo, inv, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 			rec := do(h, http.MethodPost, "/orders", order)
 			if rec.Code != tc.wantStatus || inv.calls != 1 || (repo.orders == 1) != tc.wantOrder {
 				t.Errorf("status %d, %d reservations, %d orders; want %d, 1, order=%v",
@@ -145,7 +145,7 @@ func TestOrdersReserveStockFirst(t *testing.T) {
 
 	// Validation still comes first: a bad request never reaches inventory.
 	inv := &fakeInventory{}
-	h := NewHandler(&countingRepo{}, inv, discardLogger())
+	h := NewHandler(&countingRepo{}, inv, nil, discardLogger())
 	if rec := do(h, http.MethodPost, "/orders", `{"customer_email":"a@b.c","product_id":7,"quantity":0}`); rec.Code != http.StatusBadRequest || inv.calls != 0 {
 		t.Errorf("bad request: status %d, %d reservations", rec.Code, inv.calls)
 	}
