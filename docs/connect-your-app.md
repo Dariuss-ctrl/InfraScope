@@ -48,6 +48,8 @@ export NODE_OPTIONS="--require @opentelemetry/auto-instrumentations-node/registe
 node app.js
 ```
 
+npm may warn that it skipped an install script for `protobufjs`. That is fine: nothing here needs it.
+
 If your app uses ES modules (`import` rather than `require`), use this instead, or requests are recorded without their routes:
 
 ```bash
@@ -64,7 +66,9 @@ opentelemetry-bootstrap -a install
 opentelemetry-instrument flask run      # or your usual start command
 ```
 
-Logs written with the standard `logging` module are sent too.
+Run `opentelemetry-bootstrap` after your app's own packages are installed, in the same environment. It adds instrumentation only for the libraries it finds, so if Flask or Django is installed later, requests are not traced and only logs arrive.
+
+Logs written with the standard `logging` module are sent too, each with the trace ID of the request that wrote it. Flask's development server also writes an access line for each request, outside the request's trace, so those lines carry no trace ID.
 
 ### Java
 
@@ -80,10 +84,10 @@ Go needs a few lines of code. [`apps/demo-service/internal/telemetry`](../apps/d
 
 ### An app that runs in Docker
 
-Inside a container, `localhost` is the container itself. Join InfraScope's network and use the collector's name:
+Inside a container, `localhost` is the container itself. Join InfraScope's network, `infrascope_default`, and use the collector's name. The network exists only while InfraScope runs, so start InfraScope first.
 
 ```bash
-docker run --network infrascope_default \
+docker run --network infrascope_default -p 5000:5000 \
   -e OTEL_SERVICE_NAME=checkout \
   -e OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
   -e OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
@@ -92,7 +96,42 @@ docker run --network infrascope_default \
   your-image
 ```
 
-The image still needs OpenTelemetry installed, as above.
+`-p 5000:5000` lets you send the app requests from your machine; use your app's port. The app must listen on `0.0.0.0`, not `localhost`, or nothing outside its container can reach it. For Flask that is `flask run --host 0.0.0.0`.
+
+The image needs OpenTelemetry installed, as above. For Python, install it after the app's packages, so that `opentelemetry-bootstrap` finds them:
+
+```dockerfile
+FROM python:3.13-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+# After the app's packages: bootstrap instruments only what is installed.
+RUN pip install --no-cache-dir opentelemetry-distro opentelemetry-exporter-otlp \
+ && opentelemetry-bootstrap -a install
+COPY . .
+CMD ["opentelemetry-instrument", "flask", "run", "--host", "0.0.0.0", "--port", "5000"]
+```
+
+With Docker Compose, set the same variables under `environment` and join the network as an external one:
+
+```yaml
+services:
+  checkout:
+    build: .
+    ports: ["5000:5000"]
+    environment:
+      OTEL_SERVICE_NAME: checkout
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+      OTEL_METRIC_EXPORT_INTERVAL: "15000"
+    networks: [infrascope]
+
+networks:
+  infrascope:
+    name: infrascope_default
+    external: true
+```
 
 ## 4. Check that it worked
 
@@ -109,6 +148,7 @@ It waits up to 90 seconds, says whether traces, metrics and logs arrived, and na
 | What you see | Fix |
 |---|---|
 | Nothing arrives | Restart the app after setting the variables, and send it requests. Use port 4318 with `http/protobuf` and 4317 with `grpc`. |
+| Logs, but no traces and the app is not on **Services** | Nothing instruments the web framework. Python: run `opentelemetry-bootstrap -a install` after the app's packages. Node.js: check `NODE_OPTIONS`. |
 | Traces, but the app is not on **Services** | Set `OTEL_SEMCONV_STABILITY_OPT_IN=http`. |
 | On **Services**, but the charts say "No data" | Set `OTEL_METRIC_EXPORT_INTERVAL=15000`. |
 | The app's name starts with `unknown_service` | Set `OTEL_SERVICE_NAME`. |

@@ -78,6 +78,14 @@ run checkout HAS="metrics"
 check "traces missing: exits 1" [ "$status" -eq 1 ]
 check "names the trace setting" has "OTEL_TRACES_EXPORTER"
 
+# Logs alone: the framework is not instrumented, whatever the variables say.
+run checkout HAS="logs"
+check "only logs: exits 1" [ "$status" -eq 1 ]
+check "only logs: says the framework is not instrumented" has "nothing instruments the app's web framework"
+check "only logs: names bootstrap's order" has "after the app's own"
+check "only logs: does not blame the metric settings" not has "OTEL_SEMCONV_STABILITY_OPT_IN"
+check "only logs: does not say the app is connected" not has "is connected"
+
 run checkout HAS=""
 check "nothing arrived: exits 1" [ "$status" -eq 1 ]
 check "gives the checklist" has "Check, in this order"

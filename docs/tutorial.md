@@ -163,13 +163,7 @@ What appears where:
 
 - **Traces and logs** from any instrumented service appear in **Traces** and **Logs** right away.
 - **The Services overview** reads the standard HTTP server metric, `http.server.request.duration`. Go's `otelhttp` and the OpenTelemetry Java agent emit it. Some SDKs still emit the older `http.server.duration` by default, and need `OTEL_SEMCONV_STABILITY_OPT_IN=http` to switch.
-- **A service running in Docker** cannot reach your `localhost`. Attach it to InfraScope's network and send to the collector by name:
-
-  ```bash
-  docker run --network infrascope_default \
-    -e OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
-    -e OTEL_SERVICE_NAME=checkout your-image
-  ```
+- **A service running in Docker** cannot reach your `localhost`. It joins InfraScope's network and sends to the collector by name; [Connect your app](connect-your-app.md#an-app-that-runs-in-docker) has the `docker run` and Docker Compose settings.
 
 **Real deployments.** To have DeployRadar judge your own deployments, GitHub's `deployment_status` webhook has to reach InfraScope, and each deployment must name its service the way your telemetry does. The [runbook's Deployments section](runbook.md#deployments-deployradar) walks through it. It covers exposing only the webhook path through a reverse proxy or tunnel, and setting `payload.service` and the environment in your GitHub Actions workflow.
 
