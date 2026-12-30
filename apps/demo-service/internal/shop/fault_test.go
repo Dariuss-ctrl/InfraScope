@@ -6,10 +6,16 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -70,7 +76,7 @@ func TestInjectedFaultLooksLikeARealFailure(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 
-	h := Instrument(NewHandler(WithFaults(&fakeRepo{}, 1, func() float64 { return 0 }), nil, logger),
+	h := Instrument(NewHandler(WithFaults(&fakeRepo{}, 1, func() float64 { return 0 }), nil, nil, logger),
 		otelhttp.WithTracerProvider(provider))
 
 	rec := do(h, http.MethodGet, "/products/7", "")
@@ -96,5 +102,181 @@ func TestInjectedFaultLooksLikeARealFailure(t *testing.T) {
 	// Requests rejected before storage are never faulted.
 	if rec := do(h, http.MethodGet, "/products/abc", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("invalid id = %d, want 400 even with every storage call failing", rec.Code)
+	}
+}
+
+const orderBody = `{"customer_email":"a@example.com","product_id":7,"quantity":1}`
+
+// S2 fails the configured share of orders, before any stock is reserved,
+// and nothing else.
+func TestOrderFaultsFailTheConfiguredShareOfOrders(t *testing.T) {
+	faults := NewFaults(sequence(0.1, 0.5, 0.19, 0.2, 0.9))
+	inv := &fakeInventory{}
+	repo := &countingRepo{}
+	h := NewHandler(repo, inv, faults, discardLogger())
+
+	if rec := do(h, http.MethodPost, "/orders", orderBody); rec.Code != http.StatusCreated {
+		t.Fatalf("with the switch off: %d, want 201", rec.Code)
+	}
+	inv.calls, repo.orders = 0, 0
+
+	faults.SetErrorRate(0.2)
+	var failed int
+	for range 5 {
+		rec := do(h, http.MethodPost, "/orders", orderBody)
+		switch rec.Code {
+		case http.StatusInternalServerError:
+			failed++
+			if strings.Contains(rec.Body.String(), "S2") {
+				t.Errorf("the response reveals the fault: %s", rec.Body)
+			}
+		case http.StatusCreated:
+		default:
+			t.Fatalf("order answered %d", rec.Code)
+		}
+	}
+	if failed != 2 {
+		t.Errorf("%d of 5 orders failed, want 2 (draws 0.1 and 0.19 are below 0.2)", failed)
+	}
+	if inv.calls != 3 || repo.orders != 3 {
+		t.Errorf("reservations %d, orders saved %d; want 3 each: a failed order reserves no stock", inv.calls, repo.orders)
+	}
+
+	// Only orders: reads and invalid orders are never faulted.
+	faults.SetErrorRate(1)
+	if rec := do(h, http.MethodGet, "/products/7", ""); rec.Code != http.StatusOK {
+		t.Errorf("GET /products/7 = %d with S2 on, want 200", rec.Code)
+	}
+	if rec := do(h, http.MethodPost, "/orders", `{"customer_email":"nope","product_id":7,"quantity":1}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("an invalid order = %d with S2 on, want 400", rec.Code)
+	}
+
+	faults.SetErrorRate(0)
+	if rec := do(h, http.MethodPost, "/orders", orderBody); rec.Code != http.StatusCreated {
+		t.Errorf("after turning it off: %d, want 201", rec.Code)
+	}
+}
+
+// recordingExporter keeps the log records the OpenTelemetry log SDK exports.
+type recordingExporter struct {
+	mu      sync.Mutex
+	records []sdklog.Record
+}
+
+func (e *recordingExporter) Export(_ context.Context, records []sdklog.Record) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, r := range records {
+		e.records = append(e.records, r.Clone())
+	}
+	return nil
+}
+func (e *recordingExporter) Shutdown(context.Context) error   { return nil }
+func (e *recordingExporter) ForceFlush(context.Context) error { return nil }
+
+// The S2 investigation (docs/SPEC.md, section 9): a failed order's exception
+// event and its ERROR log share a trace ID, and carry the same exception.
+// The logger is the OpenTelemetry bridge the service uses, so the trace ID
+// is the one it really exports.
+func TestOrderFaultExceptionAndErrorLogShareATrace(t *testing.T) {
+	spans := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	logs := &recordingExporter{}
+	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(logs)))
+	logger := slog.New(otelslog.NewHandler("test", otelslog.WithLoggerProvider(lp)))
+
+	faults := NewFaults(func() float64 { return 0 })
+	faults.SetErrorRate(0.2)
+	h := Instrument(NewHandler(&fakeRepo{}, nil, faults, logger), otelhttp.WithTracerProvider(tp))
+	if rec := do(h, http.MethodPost, "/orders", orderBody); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", rec.Code)
+	}
+
+	ended := spans.Ended()
+	if len(ended) != 1 {
+		t.Fatalf("%d spans, want 1", len(ended))
+	}
+	event := map[string]string{}
+	for _, e := range ended[0].Events() {
+		if e.Name == "exception" {
+			for _, kv := range e.Attributes {
+				event[string(kv.Key)] = kv.Value.String()
+			}
+		}
+	}
+	if event["exception.type"] != "*shop.OrderFaultError" || !strings.Contains(event["exception.message"], "S2 fault switch") {
+		t.Errorf("exception event = %v, want the S2 fault", event)
+	}
+	if !strings.Contains(event["exception.stacktrace"], "createOrder") {
+		t.Errorf("the exception has no stack trace through createOrder: %q", event["exception.stacktrace"])
+	}
+
+	var found bool
+	for _, r := range logs.records {
+		if r.Severity() != otellog.SeverityError {
+			continue
+		}
+		found = true
+		if r.TraceID() != ended[0].SpanContext().TraceID() {
+			t.Errorf("ERROR log trace %s, span trace %s; want the same", r.TraceID(), ended[0].SpanContext().TraceID())
+		}
+		attrs := map[string]string{}
+		r.WalkAttributes(func(kv attribute.KeyValue) bool {
+			attrs[string(kv.Key)] = kv.Value.String()
+			return true
+		})
+		for _, key := range []string{"exception.type", "exception.message", "exception.stacktrace"} {
+			if attrs[key] != event[key] {
+				t.Errorf("log %s = %q, want the exception event's %q", key, attrs[key], event[key])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no ERROR log was written")
+	}
+}
+
+func TestFaultSwitchEndpoint(t *testing.T) {
+	faults := NewFaults(func() float64 { return 0 })
+	var logs bytes.Buffer
+	h := NewHandler(&fakeRepo{}, nil, faults, slog.New(slog.NewTextHandler(&logs, nil)))
+	local := func(method, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/admin/faults", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:50000"
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := local(http.MethodPost, `{"error_rate": 0.2}`); rec.Code != http.StatusOK || faults.ErrorRate() != 0.2 {
+		t.Fatalf("set 0.2: %d %s, rate %v", rec.Code, rec.Body, faults.ErrorRate())
+	}
+	if rec := local(http.MethodGet, ""); strings.TrimSpace(rec.Body.String()) != `{"error_rate":0.2}` {
+		t.Errorf("GET = %s, want the rate", rec.Body)
+	}
+	if !strings.Contains(logs.String(), "fault switch changed") {
+		t.Errorf("the change was not logged: %s", logs.String())
+	}
+
+	for _, body := range []string{`{"error_rate": 1.5}`, `{"error_rate": -0.1}`, `{}`, `{"latency": "2s"}`, `not json`} {
+		if rec := local(http.MethodPost, body); rec.Code != http.StatusBadRequest {
+			t.Errorf("POST %s = %d, want 400", body, rec.Code)
+		}
+	}
+	if faults.ErrorRate() != 0.2 {
+		t.Errorf("a rejected request changed the rate to %v", faults.ErrorRate())
+	}
+
+	// Through the published port the request comes from another address.
+	if rec := do(h, http.MethodPost, "/admin/faults", `{"error_rate": 1}`); rec.Code != http.StatusForbidden {
+		t.Errorf("from a remote address: %d, want 403", rec.Code)
+	}
+	if faults.ErrorRate() != 0.2 {
+		t.Errorf("a remote request changed the rate to %v", faults.ErrorRate())
+	}
+
+	// Without a switch there are no admin routes.
+	if rec := do(NewHandler(&fakeRepo{}, nil, nil, discardLogger()), http.MethodGet, "/admin/faults", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("no switch: %d, want 404", rec.Code)
 	}
 }

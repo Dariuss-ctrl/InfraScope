@@ -2,7 +2,7 @@
 
 A ten-minute demonstration of the workflow InfraScope exists for: **from a latency symptom to a verified fix, using only telemetry.** It follows scenario **S1, *missing index*** ([SPEC §9](SPEC.md#9-demo-service-and-fault-scenarios)).
 
-> **Status:** every step works as of **Phase 4**, except the benchmark report in step 7, which comes with Phase 6. [Part 2](#part-2-did-that-deployment-do-it) shows DeployRadar catching a bad release. Together, the [browser journeys](../tests/e2e/README.md) walk steps 3 to 5 on every CI run.
+> **Status:** every step works as of **Phase 4**, except the benchmark report in step 7, which comes with Phase 6. [Part 2](#part-2-did-that-deployment-do-it) shows DeployRadar catching a bad release. [Part 4](#part-4-an-error-burst-caught-by-an-alert) (Phase 5) shows an alert catching an error burst and leading to its exception. Together, the [browser journeys](../tests/e2e/README.md) walk steps 3 to 5 on every CI run.
 
 ## Setup
 
@@ -148,11 +148,44 @@ make demo-slow-off
 
 Orders answer 201 again at once; nothing was reserved for the failed ones.
 
+## Part 4: an error burst, caught by an alert
+
+Scenario **S2, *error burst*** ([SPEC §9](SPEC.md#9-demo-service-and-fault-scenarios)): a share of orders fail, as if the order code had a bug that only some orders hit, and an alert rule notices before anyone looks. About ten minutes. Keep `make load` running, and turn S3 off first (`make demo-slow-off`), or its 503s would set the alert off on their own.
+
+### 15. Watch the error rate
+
+On *Alerts*, click **New rule**: name `Order errors`, service `demo-service`, signal *Error rate*, fires when *above* `1` %, window `2` minutes, for `1` minute. The line under the form reads *Fires when error rate above 1% over 2 min, for 1 min*. Create it; it shows **ok**.
+
+**Why 1%:** orders are one request in ten of the workload, so failing 20% of them raises the service's error rate by about two points.
+
+### 16. Break some orders
+
+```bash
+make demo-errors ERROR_RATE=0.2
+```
+
+**Show:** within a minute or two the rule turns **pending**, then **firing** a minute later, and *Active* lists it with the error rate it saw. Nobody had to be watching a chart.
+
+### 17. From the alert to the exception
+
+Click **Overview** on the alert: the service overview opens around the moment it fired, with `demo-service`'s error-rate chart stepping up. Click the step to open its traces, filter on `status=error`, and open a `POST /orders` trace. The server span carries an `exception` event: `*shop.OrderFaultError`, its message and the stack trace. *Logs for this trace* shows the ERROR `request failed` with the same exception and the same trace ID.
+
+**Point out:** the alert, the trace and the log are three views of one failure, and each leads to the next.
+
+### 18. Fix it, and watch the alert resolve
+
+```bash
+make demo-errors-off
+```
+
+**Show:** orders stop failing at once. Once the two-minute window has moved past the failures, the rule returns to **ok**, and *History* holds the whole story: pending, firing, resolved.
+
 ## Reset
 
 ```bash
 make demo-fix                 # leave the healthy state behind
 make demo-slow-off            # inventory at full speed
+make demo-errors-off          # no orders failing on purpose
 make demo-deploy V=v3         # healthy demo-service (or: make up)
 make reset                    # or wipe everything
 ```

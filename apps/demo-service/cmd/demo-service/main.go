@@ -4,20 +4,27 @@
 //
 // Usage:
 //
-//	demo-service              run the server
-//	demo-service healthcheck  probe the local /healthz endpoint and exit 0 or 1
+//	demo-service                         run the server
+//	demo-service healthcheck             probe the local /healthz endpoint and exit 0 or 1
+//	demo-service fault error_rate=<0-1>  scenario S2: make that share of POST /orders fail
+//	demo-service fault off               scenario S2: orders stop failing
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,12 +36,17 @@ import (
 const serviceVersion = "0.2.0"
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+	if len(os.Args) > 1 {
 		addr := os.Getenv("DEMO_HTTP_ADDR")
 		if addr == "" {
 			addr = config.DefaultHTTPAddr
 		}
-		os.Exit(healthcheck(addr))
+		switch os.Args[1] {
+		case "healthcheck":
+			os.Exit(healthcheck(addr))
+		case "fault":
+			os.Exit(fault(addr, os.Args[2:]))
+		}
 	}
 
 	if err := run(); err != nil {
@@ -113,7 +125,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           shop.Instrument(shop.NewHandler(repo, inventory, logger)),
+		Handler:           shop.Instrument(shop.NewHandler(repo, inventory, shop.NewFaults(rand.Float64), logger)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -165,6 +177,54 @@ func healthcheck(addr string) int {
 		return 1
 	}
 	return 0
+}
+
+// fault sets the S2 fault switch of the server running in this container.
+// The switch answers only from loopback, which is why it is a subcommand
+// run inside the container rather than a request from the host.
+func fault(addr string, args []string) int {
+	rate, ok := parseFaultArgs(args)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "usage: demo-service fault error_rate=<0 to 1> | demo-service fault off")
+		return 2
+	}
+	url, err := loopbackURL(addr, "/admin/faults")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	body, _ := json.Marshal(map[string]float64{"error_rate": rate})
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(os.Stderr, "fault switch refused (%s): %s", resp.Status, out)
+		return 1
+	}
+	fmt.Printf("demo-service fault switch: %s", out)
+	return 0
+}
+
+// parseFaultArgs reads "off" or "error_rate=<n>". The range is the
+// server's to check, so it says what is wrong in one place.
+func parseFaultArgs(args []string) (float64, bool) {
+	if len(args) != 1 {
+		return 0, false
+	}
+	if args[0] == "off" {
+		return 0, true
+	}
+	raw, ok := strings.CutPrefix(args[0], "error_rate=")
+	if !ok {
+		return 0, false
+	}
+	rate, err := strconv.ParseFloat(raw, 64)
+	return rate, err == nil
 }
 
 // loopbackURL turns a listen address such as ":8082" into a loopback URL.

@@ -114,7 +114,7 @@ curl -b session.txt 'http://localhost:8080/api/v1/traces?service=demo-service&so
 - [x] **Phase 2:** query API (services, traces, logs, auth)
 - [x] **Phase 3:** investigation UI (overview, waterfall, logs, correlation)
 - [x] **Phase 4:** DeployRadar: each deployment's before/after health comparison, with evidence
-- [ ] **Phase 5:** alerting, failure scenarios, reliability hardening (started: the `inventory` service and the slow-dependency scenario S3; alert rules, their evaluation and the alerts view)
+- [ ] **Phase 5:** alerting, failure scenarios, reliability hardening (started: alert rules, their evaluation and the alerts view; the `inventory` service; scenarios S2, error burst, and S3, slow dependency)
 - [ ] **Phase 6:** benchmarked v1.0 release
 
 ## Results
